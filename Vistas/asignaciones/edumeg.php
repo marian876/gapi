@@ -101,19 +101,21 @@ $baseUrl = "/asignaciones/edumeg?mc_id={$mcId}&etapa_id={$etapaId}&anio_id={$ani
         <?php $moduloActual = null; foreach ($datos['indicators'] as $ind):
             $idInd     = (string)$ind['id'];
             $vinculada = isset($vinculados[ClienteEduMeg::idExterno($cursoEduMeg, $idInd)]);
+            $maximoEntero = ClienteEduMeg::puntajeEntero($ind['maximum'] ?? null);
             if ($ind['module'] !== $moduloActual): $moduloActual = $ind['module']; ?>
             <tr class="modulo-fila"><td colspan="4"><?= htmlspecialchars($moduloActual !== '' ? $moduloActual : 'Otras actividades') ?></td></tr>
             <?php endif; ?>
             <tr class="<?= $vinculada ? 'vinculada' : '' ?>">
-                <td><input type="checkbox" name="incluir[]" value="<?= htmlspecialchars($idInd) ?>" <?= $vinculada ? 'disabled' : '' ?>
+                <td><input type="checkbox" name="incluir[]" value="<?= htmlspecialchars($idInd) ?>" <?= $vinculada || $maximoEntero === null ? 'disabled' : '' ?>
                            aria-label="Vincular <?= htmlspecialchars($ind['name']) ?>"></td>
                 <td style="font-size:.84rem">
                     <?= htmlspecialchars($ind['name']) ?>
                     <?php if ($vinculada): ?><small style="color:var(--texto-3)"> · ya vinculado</small><?php endif; ?>
+                    <?php if ($maximoEntero === null): ?><small style="color:#9a4e0a"> · GAPI admite solo puntos enteros</small><?php endif; ?>
                 </td>
-                <td style="text-align:center;font-weight:600"><?= (int) round((float)$ind['maximum']) ?></td>
+                <td style="text-align:center;font-weight:600"><?= htmlspecialchars(rtrim(rtrim(number_format((float)$ind['maximum'], 2, ',', ''), '0'), ',')) ?></td>
                 <td>
-                    <select name="tipo[<?= htmlspecialchars($idInd) ?>]" class="sel-tipo" <?= $vinculada ? 'disabled' : '' ?>>
+                    <select name="tipo[<?= htmlspecialchars($idInd) ?>]" class="sel-tipo" <?= $vinculada || $maximoEntero === null ? 'disabled' : '' ?>>
                         <option value="CP" selected>CP</option>
                         <option value="CI">CI</option>
                         <option value="CD">CD</option>

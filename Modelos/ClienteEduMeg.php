@@ -32,6 +32,49 @@ class ClienteEduMeg
         return $this->pedir(['action' => 'grades', 'course' => $cursoId]);
     }
 
+    /** GAPI guarda puntos enteros; nunca convertir silenciosamente un decimal. */
+    public static function puntajeEntero(mixed $valor): ?int
+    {
+        if (is_bool($valor) || !is_numeric($valor)) return null;
+        $numero = (float)$valor;
+        if (!is_finite($numero) || $numero < 0 || $numero > 4294967295 || abs($numero - round($numero)) > 0.00000001) return null;
+        return (int)round($numero);
+    }
+
+    /** Prepara los cambios sin confundir cero, ausencia de corrección y correos no encontrados. */
+    public static function prepararPuntajes(array $estudiantes, array $alumnos, string $indicador, ?int $maximo = null): array
+    {
+        $porCorreo = []; $repetidosEduMeg = []; $cantidadGapi = [];
+        foreach ($estudiantes as $estudiante) {
+            $correo = strtolower(trim((string)($estudiante['email'] ?? '')));
+            if ($correo !== '') {
+                if (array_key_exists($correo, $porCorreo)) $repetidosEduMeg[$correo] = true;
+                $porCorreo[$correo] = $estudiante['scores'] ?? [];
+            }
+        }
+        foreach ($alumnos as $alumno) {
+            $correo = strtolower(trim((string)($alumno['email'] ?? '')));
+            if ($correo !== '') $cantidadGapi[$correo] = ($cantidadGapi[$correo] ?? 0) + 1;
+        }
+        $actualizaciones = []; $incompatibles = []; $sinCoincidir = []; $sinIndicador = []; $correoRepetido = [];
+        foreach ($alumnos as $alumno) {
+            $id = (int)($alumno['id'] ?? 0);
+            if ($id <= 0) continue;
+            $nombre = (string)($alumno['nombre_completo'] ?? ('Alumno ' . $id));
+            $correo = strtolower(trim((string)($alumno['email'] ?? '')));
+            if ($correo !== '' && (($cantidadGapi[$correo] ?? 0)>1 || isset($repetidosEduMeg[$correo]))) { $correoRepetido[$id] = $nombre; continue; }
+            if ($correo === '' || !array_key_exists($correo, $porCorreo)) { $sinCoincidir[$id] = $nombre; continue; }
+            $scores = $porCorreo[$correo];
+            if (!is_array($scores) || !array_key_exists($indicador, $scores)) { $sinIndicador[$id] = $nombre; continue; }
+            $valor = $scores[$indicador];
+            if ($valor === null) { $actualizaciones[$id] = null; continue; }
+            $puntos = self::puntajeEntero($valor);
+            if ($puntos === null || ($maximo !== null && $puntos > $maximo)) { $incompatibles[$id] = $nombre; continue; }
+            $actualizaciones[$id] = $puntos;
+        }
+        return compact('actualizaciones', 'incompatibles', 'sinCoincidir', 'sinIndicador', 'correoRepetido');
+    }
+
     public static function idExterno(int $cursoEduMeg, string $indicador): string
     {
         return self::PREFIJO . $cursoEduMeg . ':' . $indicador;

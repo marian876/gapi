@@ -1248,25 +1248,30 @@ class ControladorAsignaciones extends ControladorBase
 
         $modeloTarea = new Tarea();
         $existentes  = array_column($modeloTarea->listarPorEtapa($etapaId, 0), 'tarea_externa_id');
-        $creadas = 0;
+        $creadas = 0; $maximosNoCompatibles = [];
         foreach ($datos['indicators'] as $ind) {
             if (!in_array((string)$ind['id'], $incluir, true)) continue;
             $idExterno = ClienteEduMeg::idExterno($cursoEduMeg, (string)$ind['id']);
             if (in_array($idExterno, $existentes, true)) continue;
+            $maximo = ClienteEduMeg::puntajeEntero($ind['maximum'] ?? null);
+            if ($maximo === null) { $maximosNoCompatibles[] = (string)$ind['name']; continue; }
             $categoria = $tipos[(string)$ind['id']] ?? 'CP';
             if (!in_array($categoria, ['CP', 'CI', 'CD', ''], true)) $categoria = 'CP';
             $modeloTarea->crear([
                 'etapa_id'         => $etapaId,
                 'nombre'           => mb_substr((string)$ind['name'], 0, 255),
                 'categoria'        => $categoria,
-                'puntaje_maximo'   => (int) round((float)$ind['maximum']),
+                'puntaje_maximo'   => $maximo,
                 'origen'           => 'importado',
                 'tarea_externa_id' => $idExterno,
             ], 0);
             $creadas++;
         }
         $aviso = $this->sincronizarEduMeg($etapaId, (int)$asignacion['curso_id'], true);
-        $this->flash($aviso ? 'error' : 'exito', $aviso ?? "Se vincularon {$creadas} tareas con EduMeg. Sus notas se actualizan cada vez que abrís la planilla.");
+        $mensajes = ["Se vincularon {$creadas} tareas con EduMeg."];
+        if ($maximosNoCompatibles) $mensajes[] = 'GAPI admite solo puntos enteros; no se vincularon los máximos decimales: ' . implode(', ', $maximosNoCompatibles) . '.';
+        if ($aviso) $mensajes[] = $aviso;
+        $this->flash($aviso || $maximosNoCompatibles ? 'error' : 'exito', implode(' ', $mensajes));
         $this->redirigir($this->urlVer($mcId, $tab, $anioId));
     }
 
@@ -1299,7 +1304,7 @@ class ControladorAsignaciones extends ControladorBase
             if ($ref) $vinculadas[] = $t + ['ref' => $ref];
         }
         if (!$vinculadas) return null;
-        if (!$forzar && ($_SESSION['edumeg_sync'][$etapaId] ?? 0) > time() - 60) return null;
+        if (!$forzar && ($_SESSION['edumeg_sync'][$etapaId] ?? 0) > time() - 60) return $_SESSION['edumeg_sync_warning'][$etapaId] ?? null;
 
         $cliente = ClienteEduMeg::desdeConfiguracion();
         if (!$cliente) return 'Falta la dirección o la clave de EduMeg en Datos del sistema; las notas vinculadas no se actualizaron.';
@@ -1315,7 +1320,7 @@ class ControladorAsignaciones extends ControladorBase
         $modeloCal = new Calificacion();
         $grid      = $modeloCal->listarGridPorEtapa($etapaId);
         $alumnos   = (new Alumno())->listarCompletoPorCurso($cursoId);
-        $faltantes = [];
+        $faltantes = []; $noCompatibles = []; $sinCoincidir = []; $sinIndicador = []; $correoRepetido = [];
         $cambios   = 0;
         $db = Database::conexion();
         $db->beginTransaction();
@@ -1328,19 +1333,25 @@ class ControladorAsignaciones extends ControladorBase
                 }
                 if (!$indicador) { $faltantes[] = $t['nombre']; continue; }
                 $tareaId = (int)$t['id'];
-                $max = (int) round((float)$indicador['maximum']);
+                $max = ClienteEduMeg::puntajeEntero($indicador['maximum'] ?? null);
+                if ($max === null) { $noCompatibles[] = $t['nombre'] . ' (máximo)'; continue; }
+                $plan = ClienteEduMeg::prepararPuntajes((array)($datos['students'] ?? []), $alumnos, (string)$indicador['id'], $max);
+                foreach ($plan['incompatibles'] as $nombre) $noCompatibles[] = $t['nombre'] . ' / ' . $nombre;
+                foreach ($plan['sinCoincidir'] as $id => $nombre) $sinCoincidir[$id] = $nombre;
+                foreach ($plan['sinIndicador'] as $nombre) $sinIndicador[] = $t['nombre'] . ' / ' . $nombre;
+                foreach ($plan['correoRepetido'] as $id => $nombre) $correoRepetido[$id] = $nombre;
+                // Si cambió el máximo, no mezclar la nueva escala con notas antiguas que no pudimos actualizar.
+                if ($max !== (int)$t['puntaje_maximo'] && ($plan['incompatibles'] || $plan['sinCoincidir'] || $plan['sinIndicador'] || $plan['correoRepetido'])) {
+                    $noCompatibles[] = $t['nombre'] . ' (cambio de máximo pendiente)';
+                    continue;
+                }
                 if ($max !== (int)$t['puntaje_maximo']) { $modeloTarea->actualizarMax($tareaId, $max); $cambios++; }
-                $porCorreo = array_column($datos['students'], 'scores', 'email');
-                foreach ($alumnos as $a) {
-                    $correo = strtolower(trim((string)($a['email'] ?? '')));
-                    if ($correo === '' || !array_key_exists($correo, $porCorreo)) continue;
-                    $alumnoId = (int)$a['id'];
+                foreach ($plan['actualizaciones'] as $alumnoId => $pts) {
                     $actual   = $grid[$alumnoId][$tareaId] ?? null;
-                    $pts      = $porCorreo[$correo][$indicador['id']] ?? null;
                     if ($pts === null) {
                         if ($actual !== null) { $modeloCal->borrarPunto($tareaId, $alumnoId); $cambios++; }
-                    } elseif ($actual !== (int) round((float)$pts)) {
-                        $modeloCal->guardarPuntos($tareaId, $alumnoId, (int) round((float)$pts));
+                    } elseif ($actual !== $pts) {
+                        $modeloCal->guardarPuntos($tareaId, $alumnoId, $pts);
                         $cambios++;
                     }
                 }
@@ -1353,7 +1364,19 @@ class ControladorAsignaciones extends ControladorBase
             return 'No se pudieron guardar las notas de EduMeg. Se muestran las últimas guardadas.';
         }
         $_SESSION['edumeg_sync'][$etapaId] = time();
-        return $faltantes ? 'Estos indicadores ya no están en el cuadro de EduMeg: ' . implode(', ', $faltantes) . '.' : null;
+        $lista = static function (array $items): string {
+            $items = array_values(array_unique($items));$n = count($items);
+            return implode(', ', array_slice($items, 0, 5)) . ($n > 5 ? ' y ' . ($n - 5) . ' más' : '');
+        };
+        $avisos = [];
+        if ($faltantes) $avisos[] = 'Estos indicadores no están disponibles en EduMeg; se conservaron las notas anteriores: ' . $lista($faltantes) . '.';
+        if ($noCompatibles) $avisos[] = 'GAPI admite solo puntos enteros entre cero y el máximo. No se redondearon ni actualizaron estos valores: ' . $lista($noCompatibles) . '.';
+        if ($sinCoincidir) $avisos[] = 'No se encontró un correo coincidente en EduMeg para: ' . $lista($sinCoincidir) . '.';
+        if ($correoRepetido) $avisos[] = 'Hay correos repetidos; no se actualizaron notas para: ' . $lista($correoRepetido) . '.';
+        if ($sinIndicador) $avisos[] = 'Faltó el dato de estos indicadores en EduMeg; se conservaron las notas anteriores: ' . $lista($sinIndicador) . '.';
+        $mensaje = $avisos ? implode(' ', $avisos) : null;
+        $_SESSION['edumeg_sync_warning'][$etapaId] = $mensaje;
+        return $mensaje;
     }
 
     // ── Importación desde Planilla Proceso ──────────────────────────────────
