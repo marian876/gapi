@@ -1,0 +1,59 @@
+Options -Indexes
+
+# Bloquear acceso directo a carpetas sensibles
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+
+    # Forzar HTTPS (la app usa cookies "Secure" y el service worker exige HTTPS)
+    RewriteCond %{HTTPS} off
+    RewriteCond %{HTTP:X-Forwarded-Proto} !https
+    RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [R=301,L]
+
+    # Bloquear acceso a carpetas de código y configuración
+    RewriteRule ^(Modelos|Controladores|config|database|Vistas|docs|Documentación|lib|_obsoleto)(/.*)?$ - [F,L]
+
+    # Las carpetas de recursos estáticos nunca deben ejecutar PHP, ni servir respaldos
+    RewriteRule ^(css|js|img)/.*\.php$ - [F,L]
+    RewriteRule ^_backup_.*\.zip$ - [F,L]
+
+    # Bloquear acceso directo a archivos sensibles
+    RewriteRule ^\.env(\.example)?$ - [F,L]
+    RewriteRule ^\.gitignore$ - [F,L]
+
+    # No reescribir archivos o carpetas que existen físicamente (css, js, etc.)
+    RewriteCond %{REQUEST_FILENAME} !-f
+    RewriteCond %{REQUEST_FILENAME} !-d
+
+    # Todo lo demás pasa por index.php
+    RewriteRule ^ index.php [QSA,L]
+</IfModule>
+
+# Protección adicional para .env por si mod_rewrite no está activo
+<Files ".env">
+    Order allow,deny
+    Deny from all
+</Files>
+<Files ".env.example">
+    Order allow,deny
+    Deny from all
+</Files>
+
+# PWA: tipo MIME correcto para el manifest
+<IfModule mod_mime.c>
+    AddType application/manifest+json .webmanifest
+</IfModule>
+
+# El service worker nunca debe quedar cacheado por el navegador
+<IfModule mod_headers.c>
+    <Files "sw.js">
+        Header set Cache-Control "no-cache, no-store, must-revalidate"
+    </Files>
+
+    # Cabeceras de seguridad
+    Header always set X-Content-Type-Options "nosniff"
+    Header always set X-Frame-Options "SAMEORIGIN"
+    Header always set Referrer-Policy "strict-origin-when-cross-origin"
+    Header always set Permissions-Policy "camera=(), microphone=(), geolocation=()"
+    # HSTS: el navegador recordará usar solo HTTPS durante 6 meses
+    Header always set Strict-Transport-Security "max-age=15552000; includeSubDomains"
+</IfModule>

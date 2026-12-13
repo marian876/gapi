@@ -1,0 +1,15 @@
+.env
+config/config.local.php
+.DS_Store
+vendor/
+*.log
+uploads/
+
+# Respaldos locales (nunca subir: pueden contener .env)
+*.zip
+_backup_*
+_obsoleto/
+
+# Config de herramientas y basura de macOS
+.opencode/
+*.textClipping
