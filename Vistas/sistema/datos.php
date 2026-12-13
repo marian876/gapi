@@ -30,6 +30,20 @@ require __DIR__ . '/../layouts/cabecera.php';
                           placeholder="Breve descripción del sistema que aparece en pantallas de bienvenida o reportes."><?= htmlspecialchars($config['sistema_descripcion'] ?? '') ?></textarea>
             </div>
 
+            <p class="img-label">Conexión con EduMeg</p>
+            <div class="campo">
+                <label for="edumeg_url">Dirección de EduMeg</label>
+                <input type="url" id="edumeg_url" name="edumeg_url"
+                       value="<?= htmlspecialchars($config['edumeg_url'] ?? '') ?>"
+                       placeholder="https://…/api/gapi.php">
+            </div>
+            <div class="campo">
+                <label for="edumeg_clave">Clave de EduMeg</label>
+                <input type="password" id="edumeg_clave" name="edumeg_clave" autocomplete="off"
+                       placeholder="<?= !empty($config['edumeg_clave']) ? 'Guardada — escribí otra para reemplazarla' : 'Pegá la clave' ?>">
+                <small style="color:var(--texto-3);font-size:.78rem">En EduMeg, como administradora: menú del perfil → 🔗 GAPI → 🔑. Con esto, las tareas vinculadas traen sus notas de EduMeg al abrir la planilla. Si borrás la dirección, se desconecta.</small>
+            </div>
+
             <p class="img-label">Imágenes del sistema</p>
 
             <!-- Logo -->

@@ -277,6 +277,13 @@ class ControladorAsignaciones extends ControladorBase
         $etapa1 = $etapas[0] ?? null;
         $etapa2 = $etapas[1] ?? null;
 
+        // Las tareas vinculadas con EduMeg se actualizan al abrir la planilla
+        $avisoEduMeg = null;
+        $etapasVisibles = $tab === 'final' ? [$etapa1, $etapa2] : [$tab === 'etapa1' ? $etapa1 : $etapa2];
+        foreach (array_filter($etapasVisibles) as $e) {
+            $avisoEduMeg = $this->sincronizarEduMeg((int)$e['id'], (int)$asignacion['curso_id']) ?? $avisoEduMeg;
+        }
+
         if ($tab === 'final') {
             $res1    = $etapa1 ? $this->indexarPorAlumno($modeloResEtapa->listarPorEtapa($etapa1['id'], 0)) : [];
             $res2    = $etapa2 ? $this->indexarPorAlumno($modeloResEtapa->listarPorEtapa($etapa2['id'], 0)) : [];
@@ -1165,6 +1172,188 @@ class ControladorAsignaciones extends ControladorBase
 
         $this->flash('exito', "Importación completada: {$tareasCreadas} tareas y {$puntosGuardados} calificaciones guardadas.");
         $this->redirigir($this->urlVer($mcId, $tab, $anioId));
+    }
+
+    // ── EduMeg ──────────────────────────────────────────────────────────────
+
+    /** Paso 1 y 2: elegir el curso de EduMeg y los indicadores que pasan a ser tareas de la etapa. */
+    public function edumeg(): void
+    {
+        $this->requireCualquiera('gestionar_cursos', 'acceder_proceso');
+        ['mcId' => $mcId, 'etapaId' => $etapaId, 'anioId' => $anioId, 'tab' => $tab] = $this->paramsImportar('request');
+        if (!$this->puedeAccederCurso($mcId) || $etapaId <= 0 || !$this->etapaEnCurso($etapaId, $mcId)) {
+            $this->flash('error', 'No tenés acceso a esa asignación.');
+            $this->redirigir('/planilla?anio_id=' . $anioId);
+        }
+        $asignacion  = $this->obtenerAsignacionOFallar($mcId);
+        $etapaNombre = ($tab === 'etapa1') ? '1ra Etapa' : '2da Etapa';
+        foreach ((new Etapa())->asegurarEtapas($mcId) as $e) {
+            if ((int)$e['id'] === $etapaId) $etapaNombre = $e['nombre'];
+        }
+
+        $cliente     = ClienteEduMeg::desdeConfiguracion();
+        $puedeConfig = $this->tienePermiso('gestionar_roles');
+        $cursoEduMeg = (int)($_GET['curso'] ?? 0);
+        $cursos = []; $datos = null; $errorEduMeg = null;
+        if ($cliente) {
+            try {
+                $cursos = $cliente->cursos();
+                if ($cursoEduMeg > 0) $datos = $cliente->notas($cursoEduMeg);
+            } catch (RuntimeException $e) {
+                $errorEduMeg = $e->getMessage();
+            }
+        }
+
+        $vinculados = [];
+        foreach ((new Tarea())->listarPorEtapa($etapaId, 0) as $t) {
+            if (ClienteEduMeg::leerIdExterno($t['tarea_externa_id'] ?? null)) $vinculados[$t['tarea_externa_id']] = $t['nombre'];
+        }
+        $sinCoincidir = [];
+        if ($datos) {
+            $correos = array_flip(array_column($datos['students'], 'email'));
+            foreach ((new Alumno())->listarCompletoPorCurso($asignacion['curso_id']) as $a) {
+                $correo = strtolower(trim((string)($a['email'] ?? '')));
+                if ($correo === '' || !isset($correos[$correo])) $sinCoincidir[] = $a['nombre_completo'];
+            }
+        }
+        $flash = $this->getFlash();
+        require __DIR__ . '/../Vistas/asignaciones/edumeg.php';
+    }
+
+    /** Crea una tarea por indicador elegido y trae las notas en el momento. */
+    public function edumegVincular(): void
+    {
+        $this->requireCualquiera('gestionar_cursos', 'acceder_proceso');
+        ['mcId' => $mcId, 'etapaId' => $etapaId, 'anioId' => $anioId, 'tab' => $tab] = $this->paramsImportar();
+        if (!$this->puedeAccederCurso($mcId) || $etapaId <= 0 || !$this->etapaEnCurso($etapaId, $mcId)) {
+            $this->flash('error', 'No tenés acceso a esa asignación.');
+            $this->redirigir('/planilla?anio_id=' . $anioId);
+        }
+        $asignacion  = $this->obtenerAsignacionOFallar($mcId);
+        $cursoEduMeg = (int)($_POST['curso'] ?? 0);
+        $incluir     = array_map('strval', (array)($_POST['incluir'] ?? []));
+        $tipos       = (array)($_POST['tipo'] ?? []);
+        $volver      = "/asignaciones/edumeg?mc_id={$mcId}&etapa_id={$etapaId}&anio_id={$anioId}&tab={$tab}&curso={$cursoEduMeg}";
+        $cliente     = ClienteEduMeg::desdeConfiguracion();
+        if (!$cliente || $cursoEduMeg <= 0 || !$incluir) {
+            $this->flash('error', 'Elegí al menos un indicador de EduMeg.');
+            $this->redirigir($volver);
+        }
+        try {
+            $datos = $cliente->notas($cursoEduMeg);   // nombres y máximos desde EduMeg, no desde el formulario
+        } catch (RuntimeException $e) {
+            $this->flash('error', $e->getMessage());
+            $this->redirigir($volver);
+        }
+
+        $modeloTarea = new Tarea();
+        $existentes  = array_column($modeloTarea->listarPorEtapa($etapaId, 0), 'tarea_externa_id');
+        $creadas = 0;
+        foreach ($datos['indicators'] as $ind) {
+            if (!in_array((string)$ind['id'], $incluir, true)) continue;
+            $idExterno = ClienteEduMeg::idExterno($cursoEduMeg, (string)$ind['id']);
+            if (in_array($idExterno, $existentes, true)) continue;
+            $categoria = $tipos[(string)$ind['id']] ?? 'CP';
+            if (!in_array($categoria, ['CP', 'CI', 'CD', ''], true)) $categoria = 'CP';
+            $modeloTarea->crear([
+                'etapa_id'         => $etapaId,
+                'nombre'           => mb_substr((string)$ind['name'], 0, 255),
+                'categoria'        => $categoria,
+                'puntaje_maximo'   => (int) round((float)$ind['maximum']),
+                'origen'           => 'importado',
+                'tarea_externa_id' => $idExterno,
+            ], 0);
+            $creadas++;
+        }
+        $aviso = $this->sincronizarEduMeg($etapaId, (int)$asignacion['curso_id'], true);
+        $this->flash($aviso ? 'error' : 'exito', $aviso ?? "Se vincularon {$creadas} tareas con EduMeg. Sus notas se actualizan cada vez que abrís la planilla.");
+        $this->redirigir($this->urlVer($mcId, $tab, $anioId));
+    }
+
+    /** Actualiza en el momento las notas de EduMeg de una etapa. */
+    public function edumegActualizar(): void
+    {
+        $this->requireCualquiera('gestionar_cursos', 'acceder_proceso');
+        ['mcId' => $mcId, 'etapaId' => $etapaId, 'anioId' => $anioId, 'tab' => $tab] = $this->paramsImportar();
+        if (!$this->puedeAccederCurso($mcId) || $etapaId <= 0 || !$this->etapaEnCurso($etapaId, $mcId)) {
+            $this->flash('error', 'No tenés acceso a esa asignación.');
+            $this->redirigir('/planilla?anio_id=' . $anioId);
+        }
+        $asignacion = $this->obtenerAsignacionOFallar($mcId);
+        $aviso = $this->sincronizarEduMeg($etapaId, (int)$asignacion['curso_id'], true);
+        $this->flash($aviso ? 'error' : 'exito', $aviso ?? 'Notas de EduMeg actualizadas.');
+        $this->redirigir($this->urlVer($mcId, $tab, $anioId));
+    }
+
+    /**
+     * Copia a GAPI los puntos de EduMeg de las tareas vinculadas de una etapa (alumnos por correo).
+     * Sin corrección en EduMeg la celda queda vacía. Como mucho una vez por minuto, salvo $forzar.
+     * Devuelve un aviso para mostrar si algo no se pudo actualizar.
+     */
+    private function sincronizarEduMeg(int $etapaId, int $cursoId, bool $forzar = false): ?string
+    {
+        $modeloTarea = new Tarea();
+        $vinculadas  = [];
+        foreach ($modeloTarea->listarPorEtapa($etapaId, 0) as $t) {
+            $ref = ClienteEduMeg::leerIdExterno($t['tarea_externa_id'] ?? null);
+            if ($ref) $vinculadas[] = $t + ['ref' => $ref];
+        }
+        if (!$vinculadas) return null;
+        if (!$forzar && ($_SESSION['edumeg_sync'][$etapaId] ?? 0) > time() - 60) return null;
+
+        $cliente = ClienteEduMeg::desdeConfiguracion();
+        if (!$cliente) return 'Falta la dirección o la clave de EduMeg en Datos del sistema; las notas vinculadas no se actualizaron.';
+        $notas = [];
+        try {
+            foreach (array_unique(array_column(array_column($vinculadas, 'ref'), 'curso')) as $c) {
+                $notas[$c] = $cliente->notas((int)$c);
+            }
+        } catch (RuntimeException $e) {
+            return $e->getMessage() . ' Se muestran las últimas notas guardadas.';
+        }
+
+        $modeloCal = new Calificacion();
+        $grid      = $modeloCal->listarGridPorEtapa($etapaId);
+        $alumnos   = (new Alumno())->listarCompletoPorCurso($cursoId);
+        $faltantes = [];
+        $cambios   = 0;
+        $db = Database::conexion();
+        $db->beginTransaction();
+        try {
+            foreach ($vinculadas as $t) {
+                $datos     = $notas[$t['ref']['curso']];
+                $indicador = null;
+                foreach ($datos['indicators'] as $ind) {
+                    if ((string)$ind['id'] === $t['ref']['indicador']) { $indicador = $ind; break; }
+                }
+                if (!$indicador) { $faltantes[] = $t['nombre']; continue; }
+                $tareaId = (int)$t['id'];
+                $max = (int) round((float)$indicador['maximum']);
+                if ($max !== (int)$t['puntaje_maximo']) { $modeloTarea->actualizarMax($tareaId, $max); $cambios++; }
+                $porCorreo = array_column($datos['students'], 'scores', 'email');
+                foreach ($alumnos as $a) {
+                    $correo = strtolower(trim((string)($a['email'] ?? '')));
+                    if ($correo === '' || !array_key_exists($correo, $porCorreo)) continue;
+                    $alumnoId = (int)$a['id'];
+                    $actual   = $grid[$alumnoId][$tareaId] ?? null;
+                    $pts      = $porCorreo[$correo][$indicador['id']] ?? null;
+                    if ($pts === null) {
+                        if ($actual !== null) { $modeloCal->borrarPunto($tareaId, $alumnoId); $cambios++; }
+                    } elseif ($actual !== (int) round((float)$pts)) {
+                        $modeloCal->guardarPuntos($tareaId, $alumnoId, (int) round((float)$pts));
+                        $cambios++;
+                    }
+                }
+            }
+            if ($cambios > 0) $this->recalcularResultadosEtapa($etapaId, $cursoId);
+            $db->commit();
+        } catch (\Throwable $e) {
+            if ($db->inTransaction()) $db->rollBack();
+            error_log('EduMeg: ' . $e->getMessage());
+            return 'No se pudieron guardar las notas de EduMeg. Se muestran las últimas guardadas.';
+        }
+        $_SESSION['edumeg_sync'][$etapaId] = time();
+        return $faltantes ? 'Estos indicadores ya no están en el cuadro de EduMeg: ' . implode(', ', $faltantes) . '.' : null;
     }
 
     // ── Importación desde Planilla Proceso ──────────────────────────────────

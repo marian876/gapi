@@ -61,6 +61,7 @@ $rutas = [
         '/asignaciones/exportar-etapa'  => ['ControladorAsignaciones', 'exportarEtapa'],
         '/asignaciones/importar'         => ['ControladorAsignaciones', 'importar'],
         '/asignaciones/importar-planilla'=> ['ControladorAsignaciones', 'importarPlanilla'],
+        '/asignaciones/edumeg'           => ['ControladorAsignaciones', 'edumeg'],
         '/asignaciones/editar' => ['ControladorAsignaciones', 'editarForm'],
         // Escalas
         '/escalas'             => ['ControladorEscalas', 'lista'],
@@ -142,6 +143,8 @@ $rutas = [
         '/asignaciones/importar-confirmar'         => ['ControladorAsignaciones', 'importarConfirmar'],
         '/asignaciones/importar-planilla'          => ['ControladorAsignaciones', 'importarPlanilla'],
         '/asignaciones/importar-planilla-confirmar'=> ['ControladorAsignaciones', 'importarPlanillaConfirmar'],
+        '/asignaciones/edumeg-vincular'            => ['ControladorAsignaciones', 'edumegVincular'],
+        '/asignaciones/edumeg-actualizar'          => ['ControladorAsignaciones', 'edumegActualizar'],
         // Escalas
         '/escalas/guardar'            => ['ControladorEscalas', 'guardar'],
         '/escalas/eliminar'           => ['ControladorEscalas', 'eliminar'],

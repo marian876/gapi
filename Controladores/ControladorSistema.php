@@ -29,6 +29,16 @@ class ControladorSistema extends ControladorBase
             'sistema_descripcion' => trim($_POST['descripcion'] ?? ''),
         ];
 
+        // Conexión con EduMeg: la clave solo se reemplaza si se escribe una nueva
+        $edumegUrl = trim($_POST['edumeg_url'] ?? '');
+        if ($edumegUrl !== '' && !preg_match('~^https?://~i', $edumegUrl)) {
+            $this->flash('error', 'La dirección de EduMeg debe empezar con https://');
+            $this->redirigir('/sistema/datos');
+        }
+        $datos['edumeg_url'] = $edumegUrl;
+        $edumegClave = trim($_POST['edumeg_clave'] ?? '');
+        if ($edumegClave !== '' || $edumegUrl === '') $datos['edumeg_clave'] = $edumegClave;
+
         $dir = dirname(__DIR__) . '/img/sistema/';
         if (!is_dir($dir)) {
             mkdir($dir, 0755, true);

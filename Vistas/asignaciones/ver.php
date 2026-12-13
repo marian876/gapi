@@ -112,6 +112,11 @@ $mainAttr = 'style="max-width:100%;padding:1.25rem 1.5rem"';
 require __DIR__ . '/../layouts/cabecera.php';
 ?>
 <?php require __DIR__ . '/../layouts/flash.php'; ?>
+<?php if (!empty($avisoEduMeg)): ?>
+<div style="font-size:.84rem;margin:.25rem 0 .75rem;padding:.55rem .85rem;border-radius:var(--radio);background:#fef3c7;color:#78350f;border:1px solid #fcd34d">
+    <?= htmlspecialchars($avisoEduMeg) ?>
+</div>
+<?php endif; ?>
 
     <!-- Fila superior: título + Volver -->
     <div style="display:flex;align-items:baseline;justify-content:space-between;gap:.75rem;margin-bottom:.5rem;flex-wrap:wrap">
@@ -172,6 +177,23 @@ require __DIR__ . '/../layouts/cabecera.php';
                style="<?= $btnTab ?>;background:#fff;border:1px solid var(--borde);color:var(--texto-2);text-decoration:none">
                 <svg width="15" height="15" fill="none" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2" stroke="currentColor" stroke-width="2"/><path d="M3 9h18M9 9v12M3 15h18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M12 6v3M10 8l2 2 2-2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
             </a>
+            <a href="/asignaciones/edumeg?mc_id=<?= $asignacion['id'] ?>&etapa_id=<?= $etapaActualId ?>&anio_id=<?= $anioId ?>&tab=<?= $tab ?>"
+               title="Vincular con EduMeg"
+               style="<?= $btnTab ?>;background:#fff;border:1px solid var(--borde);color:var(--texto-2);text-decoration:none">
+                <svg width="15" height="15" fill="none" viewBox="0 0 24 24"><path d="M10 14a4 4 0 005.66 0l3-3a4 4 0 00-5.66-5.66l-1 1M14 10a4 4 0 00-5.66 0l-3 3a4 4 0 005.66 5.66l1-1" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </a>
+            <?php if (array_filter($tareas ?? [], fn($t) => ClienteEduMeg::leerIdExterno($t['tarea_externa_id'] ?? null))): ?>
+            <form method="POST" action="/asignaciones/edumeg-actualizar" style="display:inline;margin:0">
+                <input type="hidden" name="mc_id"    value="<?= $asignacion['id'] ?>">
+                <input type="hidden" name="etapa_id" value="<?= $etapaActualId ?>">
+                <input type="hidden" name="anio_id"  value="<?= $anioId ?>">
+                <input type="hidden" name="tab"      value="<?= $tab ?>">
+                <button type="submit" title="Actualizar ahora las notas de EduMeg"
+                        style="<?= $btnTab ?>;background:#fff;border:1px solid var(--borde);color:var(--texto-2)">
+                    <svg width="15" height="15" fill="none" viewBox="0 0 24 24"><path d="M21 12a9 9 0 01-15.36 6.36L3 16M3 12a9 9 0 0115.36-6.36L21 8M21 3v5h-5M3 21v-5h5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </button>
+            </form>
+            <?php endif; ?>
             <a href="/asignaciones/exportar-etapa?mc_id=<?= $asignacion['id'] ?>&etapa_id=<?= $etapaActualId ?>&anio_id=<?= $anioId ?>&tab=<?= $tab ?>"
                title="Exportar Excel"
                style="<?= $btnTab ?>;background:#fff;border:1px solid var(--borde);color:var(--texto-2);text-decoration:none">
@@ -439,7 +461,7 @@ require __DIR__ . '/../layouts/cabecera.php';
                         style="cursor:pointer;min-width:80px;vertical-align:bottom;border-bottom:1px solid var(--borde)">
                         <div style="writing-mode:vertical-rl;transform:rotate(180deg);white-space:normal;line-height:1.2;font-size:.75rem;height:120px;overflow:hidden"
                              <?= $tooltip ? "title=\"{$tooltip}\"" : '' ?>>
-                            <?= htmlspecialchars($nombreVisible) ?> <span class="sort-icon">↕</span>
+                            <?php if (ClienteEduMeg::leerIdExterno($t['tarea_externa_id'] ?? null)): ?><span title="Viene de EduMeg" style="color:#16a34a">●</span> <?php endif; ?><?= htmlspecialchars($nombreVisible) ?> <span class="sort-icon">↕</span>
                         </div>
                     </th>
                     <?php endforeach; ?>
@@ -486,9 +508,10 @@ require __DIR__ . '/../layouts/cabecera.php';
                         <?php if ($nota1Alum === 1): ?><strong class="nombre-text"<?= $styleRojo ?>><?= $nombre ?></strong><?php else: ?><span class="nombre-text"<?= $styleRojo ?>><?= $nombre ?></span><?php endif; ?></td>
                     <?php foreach ($tareas as $t):
                         $val = $grid[$a['id']][$t['id']] ?? '';
+                        $deEduMeg = ClienteEduMeg::leerIdExterno($t['tarea_externa_id'] ?? null) !== null;
                     ?>
                     <td>
-                        <input type="number" class="inp-pts"
+                        <input type="number" class="inp-pts"<?= $deEduMeg ? ' readonly title="Nota de EduMeg: se cambia en EduMeg" style="background:#f0fdf4"' : '' ?>
                                name="puntos[<?= $a['id'] ?>][<?= $t['id'] ?>]"
                                value="<?= $val !== '' ? $val : '' ?>"
                                min="0"
