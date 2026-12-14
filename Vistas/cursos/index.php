@@ -51,6 +51,9 @@ require __DIR__ . '/../layouts/cabecera.php';
             <?php endif; ?>
 
             <a href="/cursos/anio/nueva" class="gapi-btn-secundario">+ Año académico</a>
+            <?php if ($anioActivo && $this->esAdmin()): ?>
+            <a href="/cursos/anio/cerrar" class="gapi-btn-secundario" title="Respaldo, paso de grado y año nuevo">Cerrar <?= (int)$anioActivo['anio'] ?>…</a>
+            <?php endif; ?>
 
             <?php if (!empty($anios) && count($anios) > 1 && $anioSeleccionado): ?>
             <a href="/cursos/anio/copiar-form?anio_id=<?= $anioIdBase ?>" class="gapi-btn-secundario">Copiar de otro año</a>

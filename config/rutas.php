@@ -79,6 +79,8 @@ $rutas = [
         '/cursos/secciones/editar'  => ['ControladorCursos', 'editarSeccionForm'],
         '/cursos/anio/nueva'       => ['ControladorCursos', 'anioNuevaForm'],
         '/cursos/anio/copiar-form' => ['ControladorCursos', 'anioCopiarForm'],
+        '/cursos/anio/cerrar'      => ['ControladorCursos', 'cierreForm'],
+        '/cursos/anio/respaldo'    => ['ControladorCursos', 'cierreDescargar'],
         // Registro y solicitudes
         '/registro'              => ['ControladorRegistro',   'formulario'],
         '/solicitudes'           => ['ControladorSolicitudes','lista'],
@@ -167,6 +169,8 @@ $rutas = [
         '/cursos/anio/crear'              => ['ControladorCursos', 'anioCrear'],
         '/cursos/anio/activar'            => ['ControladorCursos', 'anioActivar'],
         '/cursos/anio/copiar'             => ['ControladorCursos', 'anioCopiar'],
+        '/cursos/anio/respaldo'           => ['ControladorCursos', 'cierreRespaldo'],
+        '/cursos/anio/cerrar'             => ['ControladorCursos', 'cierreConfirmar'],
         '/cursos/secciones/crear'         => ['ControladorCursos', 'crearSeccion'],
         '/cursos/secciones/editar'        => ['ControladorCursos', 'editarSeccionGuardar'],
         '/cursos/secciones/eliminar'      => ['ControladorCursos', 'eliminarSeccion'],

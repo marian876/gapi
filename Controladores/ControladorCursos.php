@@ -167,6 +167,105 @@ class ControladorCursos extends ControladorBase
         $this->redirigir('/cursos?anio_id=' . $destinoId);
     }
 
+    // ── Cierre del año (ver Modelos/CierreAnio.php) ─────────
+
+    private function requireAdminCierre(): void
+    {
+        $this->requireAuth();
+        $this->requirePermiso('gestionar_cursos');
+        if (!$this->esAdmin()) {
+            http_response_code(403);
+            require __DIR__ . '/../Vistas/errores/403.php';
+            exit;
+        }
+    }
+
+    /** Respaldo listo para descargar, y si esta sesión ya lo descargó entero. */
+    private function estadoRespaldo(int $anio): array
+    {
+        $archivo = CierreAnio::archivoRespaldo($anio);
+        if (!is_file($archivo)) return [null, false];
+        $info = ['tamano' => filesize($archivo), 'fecha' => date('d/m/Y H:i', filemtime($archivo))];
+        $descargado = ($_SESSION['cierre_descargado'] ?? null) === basename($archivo) . '@' . filemtime($archivo);
+        return [$info, $descargado];
+    }
+
+    public function cierreForm(): void
+    {
+        $this->requireAdminCierre();
+        $modelo = new CierreAnio();
+        try {
+            $plan = $modelo->plan();
+        } catch (RuntimeException $e) {
+            $this->flash('error', $e->getMessage());
+            $this->redirigir('/cursos');
+        }
+        [$respaldo, $descargado] = $this->estadoRespaldo($plan['anio']);
+        $flash = $this->getFlash();
+        require __DIR__ . '/../Vistas/cursos/cierre-anio.php';
+    }
+
+    public function cierreRespaldo(): void
+    {
+        $this->requireAdminCierre();
+        try {
+            (new CierreAnio())->armarRespaldo();
+            unset($_SESSION['cierre_descargado']);
+            $this->flash('exito', 'Respaldo listo. Descargalo a tu computadora.');
+        } catch (\Throwable $e) {
+            error_log('cierreRespaldo: ' . $e->getMessage());
+            $this->flash('error', 'No se pudo armar el respaldo: ' . $e->getMessage());
+        }
+        $this->redirigir('/cursos/anio/cerrar');
+    }
+
+    public function cierreDescargar(): void
+    {
+        $this->requireAdminCierre();
+        $activo = (new CierreAnio())->anioActivo();
+        $archivo = $activo ? CierreAnio::archivoRespaldo($activo['anio']) : '';
+        if (!$activo || !is_file($archivo)) {
+            $this->flash('error', 'Todavía no hay respaldo.');
+            $this->redirigir('/cursos/anio/cerrar');
+        }
+        @set_time_limit(0);
+        while (ob_get_level() > 0) ob_end_clean();
+        header('Content-Type: application/zip');
+        header('Content-Disposition: attachment; filename="gapi-respaldo-' . $activo['anio'] . '.zip"');
+        header('Content-Length: ' . filesize($archivo));
+        header('Cache-Control: no-store');
+        $fh = fopen($archivo, 'rb');
+        while (!feof($fh) && !connection_aborted()) { echo fread($fh, 1 << 20); flush(); }
+        $completo = feof($fh) && !connection_aborted();
+        fclose($fh);
+        // Solo cuenta como descargado si llegó entero.
+        if ($completo) $_SESSION['cierre_descargado'] = basename($archivo) . '@' . filemtime($archivo);
+        exit;
+    }
+
+    public function cierreConfirmar(): void
+    {
+        $this->requireAdminCierre();
+        $modelo = new CierreAnio();
+        $activo = $modelo->anioActivo();
+        [, $descargado] = $activo ? $this->estadoRespaldo($activo['anio']) : [null, false];
+        if (!$descargado) {
+            $this->flash('error', 'Primero armá y descargá el respaldo.');
+            $this->redirigir('/cursos/anio/cerrar');
+        }
+        try {
+            $r = $modelo->cerrar((int)($_POST['confirmacion'] ?? 0));
+        } catch (RuntimeException $e) {
+            $this->flash('error', $e->getMessage());
+            $this->redirigir('/cursos/anio/cerrar');
+        }
+        unset($_SESSION['cierre_descargado']);
+        $this->flash('exito', "Empezó {$r['nuevo']}: {$r['pasaron']} alumnos pasaron de grado y {$r['egresaron']} egresaron."
+            . ($r['sinDestino'] ? " {$r['sinDestino']} no pasaron porque su curso no tiene grado siguiente con la misma sección." : '')
+            . " {$r['anio']} queda como historial.");
+        $this->redirigir('/cursos');
+    }
+
     // ── Cursos (secciones) ───────────────────────────────────
 
     public function editarSeccionForm(): void
