@@ -22,13 +22,13 @@ $sinDestino = count(array_filter($plan['cursos'], fn($c) => $c['accion'] === 'si
         <p style="font-size:.875rem">Un ZIP con toda la base y la carpeta de archivos subidos. Guardalo en tu computadora.</p>
         <?php if ($respaldo): ?>
         <p style="font-size:.875rem">Respaldo del <?= $h($respaldo['fecha']) ?> (<?= $tam((int)$respaldo['tamano']) ?>).
-            <?= $descargado ? '<strong style="color:#047857">✓ Descargado.</strong>' : 'Cuando termine la descarga, recargá esta página.' ?></p>
+            <?= $descargado ? '<strong style="color:#047857">✓ Descargado.</strong> Revisá que el archivo esté en tu computadora.' : '' ?></p>
         <?php endif; ?>
         <div style="display:flex;gap:.75rem;flex-wrap:wrap">
             <form method="POST" action="/cursos/anio/respaldo">
                 <button type="submit" class="<?= $respaldo ? 'gapi-btn-secundario' : 'gapi-btn-primario' ?>"><?= $respaldo ? 'Armarlo de nuevo' : 'Armar el respaldo' ?></button>
             </form>
-            <?php if ($respaldo): ?><a href="/cursos/anio/respaldo" class="gapi-btn-primario">Descargar respaldo</a><?php endif; ?>
+            <?php if ($respaldo): ?><a href="/cursos/anio/respaldo" class="gapi-btn-primario" id="descargarRespaldo">Descargar respaldo</a><?php endif; ?>
         </div>
     </div>
 
@@ -53,19 +53,33 @@ $sinDestino = count(array_filter($plan['cursos'], fn($c) => $c['accion'] === 'si
         <?php if ($sinDestino): ?><p style="color:#b45309;font-size:.875rem">Hay <?= $sinDestino ?> curso(s) con alumnos que no van a pasar de grado.</p><?php endif; ?>
     </div>
 
-    <div class="card"<?= $descargado ? '' : ' style="opacity:.55"' ?>>
+    <div class="card" id="pasoCerrar"<?= $descargado ? '' : ' style="opacity:.55"' ?>>
         <h3>3. Cerrar el año</h3>
         <p style="font-size:.875rem"><?= (int)$plan['nuevo'] ?> queda como año activo: las planillas y las notas que llegan de EduMeg pasan a ser las del año nuevo.</p>
-        <?php if (!$descargado): ?><p style="font-size:.875rem">Primero descargá el respaldo.</p><?php endif; ?>
+        <p style="font-size:.875rem" id="avisoDescarga"<?= $descargado ? ' hidden' : '' ?>>Primero descargá el respaldo.</p>
         <form method="POST" action="/cursos/anio/cerrar" onsubmit="return confirm('¿Cerrar <?= (int)$plan['anio'] ?> y empezar <?= (int)$plan['nuevo'] ?>?')"
               style="display:flex;gap:.75rem;align-items:flex-end;flex-wrap:wrap">
+            <label style="display:flex;gap:.5rem;align-items:center;font-weight:normal;width:100%">
+                <input type="checkbox" name="respaldo_guardado" value="1" required data-paso <?= $descargado ? '' : 'disabled' ?>>
+                Ya guardé el respaldo en mi computadora
+            </label>
             <div class="campo" style="margin:0">
                 <label>Para confirmar, escribí <strong><?= (int)$plan['nuevo'] ?></strong></label>
-                <input type="text" name="confirmacion" inputmode="numeric" autocomplete="off" required pattern="<?= (int)$plan['nuevo'] ?>" <?= $descargado ? '' : 'disabled' ?>>
+                <input type="text" name="confirmacion" inputmode="numeric" autocomplete="off" required pattern="<?= (int)$plan['nuevo'] ?>" data-paso <?= $descargado ? '' : 'disabled' ?>>
             </div>
-            <button type="submit" class="gapi-btn-primario" <?= $descargado ? '' : 'disabled' ?>>Cerrar <?= (int)$plan['anio'] ?></button>
+            <button type="submit" class="gapi-btn-primario" data-paso <?= $descargado ? '' : 'disabled' ?>>Cerrar <?= (int)$plan['anio'] ?></button>
         </form>
     </div>
+<script>
+// Al tocar «Descargar respaldo» se habilita el último paso sin tener que recargar la página.
+document.getElementById('descargarRespaldo')?.addEventListener('click', function () {
+    setTimeout(function () {
+        document.querySelectorAll('[data-paso]').forEach(function (el) { el.disabled = false; });
+        document.getElementById('pasoCerrar').style.opacity = '';
+        document.getElementById('avisoDescarga').hidden = true;
+    }, 1500);
+});
+</script>
 </main>
 </div>
 <?php require __DIR__ . '/../layouts/pie.php'; ?>

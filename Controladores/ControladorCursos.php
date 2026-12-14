@@ -228,6 +228,10 @@ class ControladorCursos extends ControladorBase
             $this->flash('error', 'Todavía no hay respaldo.');
             $this->redirigir('/cursos/anio/cerrar');
         }
+        // Se marca al empezar: algunos servidores cortan o almacenan la respuesta y nunca se sabe
+        // si llegó entera. Antes de cerrar, la administradora confirma que guardó el archivo.
+        $_SESSION['cierre_descargado'] = basename($archivo) . '@' . filemtime($archivo);
+        session_write_close();
         @set_time_limit(0);
         while (ob_get_level() > 0) ob_end_clean();
         header('Content-Type: application/zip');
@@ -236,10 +240,7 @@ class ControladorCursos extends ControladorBase
         header('Cache-Control: no-store');
         $fh = fopen($archivo, 'rb');
         while (!feof($fh) && !connection_aborted()) { echo fread($fh, 1 << 20); flush(); }
-        $completo = feof($fh) && !connection_aborted();
         fclose($fh);
-        // Solo cuenta como descargado si llegó entero.
-        if ($completo) $_SESSION['cierre_descargado'] = basename($archivo) . '@' . filemtime($archivo);
         exit;
     }
 
@@ -251,6 +252,10 @@ class ControladorCursos extends ControladorBase
         [, $descargado] = $activo ? $this->estadoRespaldo($activo['anio']) : [null, false];
         if (!$descargado) {
             $this->flash('error', 'Primero armá y descargá el respaldo.');
+            $this->redirigir('/cursos/anio/cerrar');
+        }
+        if (empty($_POST['respaldo_guardado'])) {
+            $this->flash('error', 'Confirmá que guardaste el respaldo en tu computadora.');
             $this->redirigir('/cursos/anio/cerrar');
         }
         try {
