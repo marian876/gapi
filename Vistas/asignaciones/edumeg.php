@@ -111,9 +111,10 @@ $baseUrl = "/asignaciones/edumeg?mc_id={$mcId}&etapa_id={$etapaId}&anio_id={$ani
                 <td style="font-size:.84rem">
                     <?= htmlspecialchars($ind['name']) ?>
                     <?php if ($vinculada): ?><small style="color:var(--texto-3)"> · ya vinculado</small><?php endif; ?>
+                    <?php if (ClienteEduMeg::esExtra($ind)): ?><small style="color:var(--texto-3)"> · fuera de la escala (p. ej. OMAPA)</small><?php endif; ?>
                     <?php if ($maximoEntero === null): ?><small style="color:#9a4e0a"> · GAPI admite solo puntos enteros</small><?php endif; ?>
                 </td>
-                <td style="text-align:center;font-weight:600"><?= htmlspecialchars(rtrim(rtrim(number_format((float)$ind['maximum'], 2, ',', ''), '0'), ',')) ?></td>
+                <td style="text-align:center;font-weight:600"><?= ClienteEduMeg::esExtra($ind) ? '<span title="Fuera de la escala: suman al total, no al máximo">Extra</span>' : htmlspecialchars(rtrim(rtrim(number_format((float)$ind['maximum'], 2, ',', ''), '0'), ',')) ?></td>
                 <td>
                     <select name="tipo[<?= htmlspecialchars($idInd) ?>]" class="sel-tipo" <?= $vinculada || $maximoEntero === null ? 'disabled' : '' ?>>
                         <option value="CP" selected>CP</option>

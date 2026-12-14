@@ -1335,7 +1335,8 @@ class ControladorAsignaciones extends ControladorBase
                 $tareaId = (int)$t['id'];
                 $max = ClienteEduMeg::puntajeEntero($indicador['maximum'] ?? null);
                 if ($max === null) { $noCompatibles[] = $t['nombre'] . ' (máximo)'; continue; }
-                $plan = ClienteEduMeg::prepararPuntajes((array)($datos['students'] ?? []), $alumnos, (string)$indicador['id'], $max);
+                // Puntos extra de EduMeg (p. ej. OMAPA): máximo 0, suman al total sin agrandar la escala.
+                $plan = ClienteEduMeg::prepararPuntajes((array)($datos['students'] ?? []), $alumnos, (string)$indicador['id'], ClienteEduMeg::esExtra($indicador) ? null : $max);
                 foreach ($plan['incompatibles'] as $nombre) $noCompatibles[] = $t['nombre'] . ' / ' . $nombre;
                 foreach ($plan['sinCoincidir'] as $id => $nombre) $sinCoincidir[$id] = $nombre;
                 foreach ($plan['sinIndicador'] as $nombre) $sinIndicador[] = $t['nombre'] . ' / ' . $nombre;

@@ -44,3 +44,10 @@ comprobar(array_keys($plan['sinIndicador']) === [6] && array_keys($plan['sinCoin
     'Distingue indicadores ausentes y alumnos sin correo coincidente');
 comprobar(array_keys($plan['correoRepetido']) === [8,9,10], 'No asigna notas si el correo está duplicado en alguno de los sistemas');
 echo "Sincronización de puntajes de EduMeg verificada.\n";
+
+// Puntos extra de EduMeg (OMAPA y los agregados a mano): máximo 0, se importan sin tope.
+$extra = ['id' => 'puntos-extra', 'name' => 'Puntos extra', 'kind' => 'extra', 'maximum' => 0, 'extra' => true];
+comprobar(ClienteEduMeg::esExtra($extra) && !ClienteEduMeg::esExtra(['id' => 'eval', 'kind' => 'capacity', 'maximum' => 5]), 'Reconoce el indicador de puntos extra');
+comprobar(ClienteEduMeg::puntajeEntero($extra['maximum']) === 0, 'El indicador de puntos extra se vincula con máximo 0 (no agranda la escala)');
+$planExtra = ClienteEduMeg::prepararPuntajes([['email' => 'ana@example.com', 'scores' => ['puntos-extra' => 2]]], [['id' => 1, 'nombre_completo' => 'Ana', 'email' => 'ana@example.com']], 'puntos-extra', null);
+comprobar($planExtra['actualizaciones'] === [1 => 2] && $planExtra['incompatibles'] === [], 'Importa los puntos extra aunque superen el máximo 0');

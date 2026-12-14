@@ -41,6 +41,12 @@ class ClienteEduMeg
         return (int)round($numero);
     }
 
+    /** Indicador de puntos extra: no tiene máximo propio, así suma al total sin cambiar la escala. */
+    public static function esExtra(array $indicador): bool
+    {
+        return !empty($indicador['extra']) || ($indicador['kind'] ?? '') === 'extra';
+    }
+
     /** Prepara los cambios sin confundir cero, ausencia de corrección y correos no encontrados. */
     public static function prepararPuntajes(array $estudiantes, array $alumnos, string $indicador, ?int $maximo = null): array
     {
