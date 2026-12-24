@@ -39,6 +39,18 @@ class ControladorSistema extends ControladorBase
         $edumegClave = trim($_POST['edumeg_clave'] ?? '');
         if ($edumegClave !== '' || $edumegUrl === '') $datos['edumeg_clave'] = $edumegClave;
 
+        // Empresario y JuegoOffice: igual que EduMeg
+        foreach (ClienteAplicacion::APLICACIONES as $app => $nombreApp) {
+            $url   = trim($_POST[$app . '_url'] ?? '');
+            $clave = trim($_POST[$app . '_clave'] ?? '');
+            if ($url !== '' && !preg_match('~^https?://~i', $url)) {
+                $this->flash('error', "La dirección de {$nombreApp} debe empezar con https://");
+                $this->redirigir('/sistema/datos');
+            }
+            $datos[$app . '_url'] = $url;
+            if ($clave !== '' || $url === '') $datos[$app . '_clave'] = $clave;
+        }
+
         $dir = dirname(__DIR__) . '/img/sistema/';
         if (!is_dir($dir)) {
             mkdir($dir, 0755, true);

@@ -194,6 +194,20 @@ require __DIR__ . '/../layouts/cabecera.php';
                 </button>
             </form>
             <?php endif; ?>
+            <?php if (array_filter($tareas ?? [], fn($t) => ClienteAplicacion::leerIdExterno($t['tarea_externa_id'] ?? null))): ?>
+            <form method="POST" action="/asignaciones/aplicacion-actualizar" style="display:inline;margin:0"
+                  onsubmit="return confirm('Se van a traer los puntajes actuales de Empresario y JuegoOffice. Si corregiste alguno a mano en esas tareas, se reemplaza. ¿Continuar?')">
+                <input type="hidden" name="mc_id"    value="<?= $asignacion['id'] ?>">
+                <input type="hidden" name="etapa_id" value="<?= $etapaActualId ?>">
+                <input type="hidden" name="anio_id"  value="<?= $anioId ?>">
+                <input type="hidden" name="tab"      value="<?= $tab ?>">
+                <button type="submit" title="Importar de nuevo los puntajes de Empresario y JuegoOffice"
+                        style="<?= $btnTab ?>;width:auto;padding:0 .6rem;gap:.35rem;font-size:.78rem;white-space:nowrap;background:#fff;border:1px solid var(--borde);color:var(--texto-2)">
+                    <svg width="15" height="15" fill="none" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                    Importar puntajes
+                </button>
+            </form>
+            <?php endif; ?>
             <a href="/asignaciones/exportar-etapa?mc_id=<?= $asignacion['id'] ?>&etapa_id=<?= $etapaActualId ?>&anio_id=<?= $anioId ?>&tab=<?= $tab ?>"
                title="Exportar Excel"
                style="<?= $btnTab ?>;background:#fff;border:1px solid var(--borde);color:var(--texto-2);text-decoration:none">
@@ -461,7 +475,7 @@ require __DIR__ . '/../layouts/cabecera.php';
                         style="cursor:pointer;min-width:80px;vertical-align:bottom;border-bottom:1px solid var(--borde)">
                         <div style="writing-mode:vertical-rl;transform:rotate(180deg);white-space:normal;line-height:1.2;font-size:.75rem;height:120px;overflow:hidden"
                              <?= $tooltip ? "title=\"{$tooltip}\"" : '' ?>>
-                            <?php if (ClienteEduMeg::leerIdExterno($t['tarea_externa_id'] ?? null)): ?><span title="Viene de EduMeg" style="color:#16a34a">●</span> <?php endif; ?><?= htmlspecialchars($nombreVisible) ?> <span class="sort-icon">↕</span>
+                            <?php if (ClienteEduMeg::leerIdExterno($t['tarea_externa_id'] ?? null)): ?><span title="Viene de EduMeg" style="color:#16a34a">●</span> <?php elseif ($refApp = ClienteAplicacion::leerIdExterno($t['tarea_externa_id'] ?? null)): ?><span title="Viene de <?= ClienteAplicacion::APLICACIONES[$refApp['app']] ?>" style="color:#2563eb">●</span> <?php endif; ?><?= htmlspecialchars($nombreVisible) ?> <span class="sort-icon">↕</span>
                         </div>
                     </th>
                     <?php endforeach; ?>
@@ -753,6 +767,20 @@ require __DIR__ . '/../layouts/cabecera.php';
                 <input type="hidden" name="tab"      value="<?= $tab ?>">
 
                 <div class="campo">
+                    <label for="tarea-app">Aplicación</label>
+                    <select id="tarea-app" onchange="elegirAplicacion(this.value)">
+                        <option value="">— Ninguna (cargo los puntos a mano)</option>
+                        <option value="edumeg">EduMeg</option>
+                        <?php foreach (ClienteAplicacion::APLICACIONES as $app => $nombreApp): ?>
+                        <option value="<?= $app ?>"><?= $nombreApp ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+                <p id="tarea-app-ayuda" style="display:none;font-size:.84rem;color:var(--texto-3);margin:0 0 1rem">
+                    En el paso siguiente elegís el curso y las actividades. Cada una se agrega como tarea, con los puntajes de los alumnos.
+                </p>
+                <div id="tarea-manual">
+                <div class="campo">
                     <label>Nombre de la tarea</label>
                     <input type="text" name="nombre" required placeholder="Ej: Ejercicio 1 (Evaluación)">
                 </div>
@@ -771,14 +799,33 @@ require __DIR__ . '/../layouts/cabecera.php';
                         <input type="number" name="puntaje_maximo" required min="0" max="999" placeholder="Ej: 10">
                     </div>
                 </div>
+                </div>
                 <div class="modal-acciones">
                     <button type="button" class="gapi-btn-secundario"
                             onclick="document.getElementById('modal-tarea').style.display='none'">Cancelar</button>
-                    <button type="submit" class="gapi-btn-primario">Agregar</button>
+                    <button type="submit" id="btn-tarea-agregar" class="gapi-btn-primario">Agregar</button>
+                    <button type="button" id="btn-tarea-importar" class="gapi-btn-primario" style="display:none"
+                            onclick="importarPuntajesApp()">Importar puntajes</button>
                 </div>
             </form>
         </div>
     </div>
+    <script>
+    function elegirAplicacion(app) {
+        document.getElementById('tarea-manual').style.display       = app ? 'none' : '';
+        document.getElementById('tarea-app-ayuda').style.display    = app ? '' : 'none';
+        document.getElementById('btn-tarea-agregar').style.display  = app ? 'none' : '';
+        document.getElementById('btn-tarea-importar').style.display = app ? '' : 'none';
+    }
+    function importarPuntajesApp() {
+        var app    = document.getElementById('tarea-app').value;
+        var params = <?= json_encode(http_build_query(['mc_id' => $asignacion['id'], 'etapa_id' => $etapaActualId, 'anio_id' => $anioId, 'tab' => $tab])) ?>;
+        location.href = app === 'edumeg' ? '/asignaciones/edumeg?' + params
+                                         : '/asignaciones/aplicacion?app=' + encodeURIComponent(app) + '&' + params;
+    }
+    // Al volver con «Atrás» el navegador recuerda la aplicación elegida
+    window.addEventListener('pageshow', function () { elegirAplicacion(document.getElementById('tarea-app').value); });
+    </script>
 
     <!-- ══ Modal: editar tarea ══ -->
     <div id="modal-editar-tarea" class="modal-fondo" style="display:none"

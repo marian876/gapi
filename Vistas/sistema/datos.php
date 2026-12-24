@@ -44,6 +44,22 @@ require __DIR__ . '/../layouts/cabecera.php';
                 <small style="color:var(--texto-3);font-size:.78rem">En EduMeg, como administradora: menú del perfil → 🔗 GAPI → 🔑. Con esto, las tareas vinculadas traen sus notas de EduMeg al abrir la planilla. Si borrás la dirección, se desconecta.</small>
             </div>
 
+            <?php foreach (ClienteAplicacion::APLICACIONES as $app => $nombreApp): ?>
+            <p class="img-label">Conexión con <?= $nombreApp ?></p>
+            <div class="campo">
+                <label for="<?= $app ?>_url">Dirección de <?= $nombreApp ?></label>
+                <input type="url" id="<?= $app ?>_url" name="<?= $app ?>_url"
+                       value="<?= htmlspecialchars($config[$app . '_url'] ?? '') ?>"
+                       placeholder="https://…/gapi.php">
+            </div>
+            <div class="campo">
+                <label for="<?= $app ?>_clave">Clave de <?= $nombreApp ?></label>
+                <input type="password" id="<?= $app ?>_clave" name="<?= $app ?>_clave" autocomplete="off"
+                       placeholder="<?= !empty($config[$app . '_clave']) ? 'Guardada — escribí otra para reemplazarla' : 'Pegá la clave' ?>">
+                <small style="color:var(--texto-3);font-size:.78rem">La dirección y la clave están en <?= $app === 'empresario' ? 'Empresario → Administración → Conexión con GAPI' : 'el panel de JuegoOffice → Configuración → Conexión con GAPI' ?>. Los puntajes se traen al tocar «Importar puntajes» en la planilla.</small>
+            </div>
+            <?php endforeach; ?>
+
             <p class="img-label">Imágenes del sistema</p>
 
             <!-- Logo -->
