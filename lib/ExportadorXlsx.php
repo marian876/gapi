@@ -3,7 +3,8 @@
 /**
  * Generador mínimo de archivos .xlsx sin dependencias externas.
  * Soporta: strings compartidos, números, celdas fusionadas, anchos de columna,
- * altura de fila y un conjunto fijo de estilos predefinidos para la planilla.
+ * altura de fila, varias hojas, una imagen por hoja, configuración de impresión,
+ * un conjunto fijo de estilos predefinidos para la planilla y estilos propios con estilo().
  *
  * Índices de estilo predefinidos:
  *  0  normal
@@ -26,54 +27,114 @@
  */
 class ExportadorXlsx
 {
-    private array $ss    = [];   // shared strings: text => index
-    private array $rows  = [];   // rows[r][c] = ['v'=>..., 's'=>styleIdx, 't'=>'s'|'n'|'e']
-    private array $merges = [];
-    private array $colW  = [];
-    private array $rowH  = [];   // rowH[r] = height in points
-    private int   $maxR  = 0;
-    private int   $maxC  = 0;
+    private const HOJA_VACIA = [
+        'nombre' => 'Final', 'rows' => [], 'merges' => [], 'colW' => [], 'colOculta' => [], 'rowH' => [],
+        'maxR' => 0, 'maxC' => 0, 'imagen' => null, 'impresion' => null, 'saltos' => [],
+    ];
+    /** Cantidad de estilos predefinidos (0 a 16); los de estilo() se numeran a continuación */
+    private const ESTILOS_FIJOS = 17;
+
+    private array $ss      = [];   // shared strings: text => index
+    private array $hojas   = [self::HOJA_VACIA];
+    private int   $actual  = 0;    // hoja en la que se escribe
+    private array $estilos = [];   // estilos propios: clave => definición
 
     // ── API pública ────────────────────────────────────────────────────────
+
+    /** Pone nombre a la hoja actual (por defecto "Final") */
+    public function nombrarHoja(string $nombre): void { $this->hojas[$this->actual]['nombre'] = $nombre; }
+
+    /** Agrega una hoja al final; lo que se escriba desde acá va en ella */
+    public function nuevaHoja(string $nombre): void
+    {
+        $this->hojas[] = ['nombre' => $nombre] + self::HOJA_VACIA;
+        $this->actual  = count($this->hojas) - 1;
+    }
+
+    /**
+     * Registra un estilo propio y devuelve su índice. Claves (todas opcionales):
+     * fuente, tam, negrita, h (alineación horizontal), v (vertical), ajustar,
+     * bordes ['left'|'right'|'top'|'bottom' => 'thin'|'medium'].
+     */
+    public function estilo(array $def): int
+    {
+        $clave = serialize($def);
+        if (!isset($this->estilos[$clave])) {
+            $this->estilos[$clave] = $def + ['indice' => self::ESTILOS_FIJOS + count($this->estilos)];
+        }
+        return $this->estilos[$clave]['indice'];
+    }
 
     public function str(int $r, int $c, string $val, int $s = 0): void
     {
         if (!isset($this->ss[$val])) {
             $this->ss[$val] = count($this->ss);
         }
-        $this->rows[$r][$c] = ['v' => $this->ss[$val], 's' => $s, 't' => 's'];
-        $this->maxR = max($this->maxR, $r);
-        $this->maxC = max($this->maxC, $c);
+        $this->celda($r, $c, ['v' => $this->ss[$val], 's' => $s, 't' => 's']);
     }
 
     public function num(int $r, int $c, int|float|null $val, int $s = 0): void
     {
-        if ($val === null || $val === '') {
-            $this->rows[$r][$c] = ['v' => '', 's' => $s, 't' => 'e'];
-        } else {
-            $this->rows[$r][$c] = ['v' => $val, 's' => $s, 't' => 'n'];
-        }
-        $this->maxR = max($this->maxR, $r);
-        $this->maxC = max($this->maxC, $c);
+        $this->celda($r, $c, $val === null ? ['v' => '', 's' => $s, 't' => 'e'] : ['v' => $val, 's' => $s, 't' => 'n']);
     }
 
-    public function merge(string $range): void       { $this->merges[] = $range; }
-    public function colWidth(int $c, float $w): void { $this->colW[$c] = $w; }
-    public function rowHeight(int $r, float $h): void { $this->rowH[$r] = $h; }
-
-    public function download(string $filename): void
+    private function celda(int $r, int $c, array $celda): void
     {
-        $tmp = tempnam(sys_get_temp_dir(), 'gapi_xlsx_');
+        $h = &$this->hojas[$this->actual];
+        $h['rows'][$r][$c] = $celda;
+        $h['maxR'] = max($h['maxR'], $r);
+        $h['maxC'] = max($h['maxC'], $c);
+    }
+
+    public function merge(string $range): void        { $this->hojas[$this->actual]['merges'][] = $range; }
+    public function colWidth(int $c, float $w): void  { $this->hojas[$this->actual]['colW'][$c] = $w; }
+    public function rowHeight(int $r, float $h): void { $this->hojas[$this->actual]['rowH'][$r] = $h; }
+    /** Oculta una columna que ya tiene ancho */
+    public function colOculta(int $c): void           { $this->hojas[$this->actual]['colOculta'][$c] = true; }
+    /** Al imprimir, empieza página nueva después de esta fila */
+    public function saltoPagina(int $r): void         { $this->hojas[$this->actual]['saltos'][] = $r; }
+
+    /** A4 apaisado; escala en % y márgenes en pulgadas */
+    public function impresionApaisada(int $escala, float $izq, float $der, float $sup, float $inf): void
+    {
+        $this->hojas[$this->actual]['impresion'] = compact('escala', 'izq', 'der', 'sup', 'inf');
+    }
+
+    /** Coloca un PNG con su esquina superior izquierda en la celda; medidas en EMU (12700 = 1 punto) */
+    public function imagenPng(string $ruta, int $r, int $c, int $ancho, int $alto, int $margenX = 0, int $margenY = 0): void
+    {
+        $this->hojas[$this->actual]['imagen'] = compact('ruta', 'r', 'c', 'ancho', 'alto', 'margenX', 'margenY');
+    }
+
+    /** Escribe el .xlsx en la ruta indicada */
+    public function guardar(string $ruta): void
+    {
         $zip = new ZipArchive();
-        $zip->open($tmp, ZipArchive::CREATE | ZipArchive::OVERWRITE);
+        $zip->open($ruta, ZipArchive::CREATE | ZipArchive::OVERWRITE);
         $zip->addFromString('[Content_Types].xml',          $this->xmlContentTypes());
         $zip->addFromString('_rels/.rels',                  $this->xmlRels());
         $zip->addFromString('xl/workbook.xml',              $this->xmlWorkbook());
         $zip->addFromString('xl/_rels/workbook.xml.rels',   $this->xmlWorkbookRels());
         $zip->addFromString('xl/styles.xml',                $this->xmlStyles());
         $zip->addFromString('xl/sharedStrings.xml',         $this->xmlSharedStrings());
-        $zip->addFromString('xl/worksheets/sheet1.xml',     $this->xmlSheet());
+        foreach ($this->hojas as $i => $hoja) {
+            $n = $i + 1;
+            $zip->addFromString("xl/worksheets/sheet$n.xml", $this->xmlSheet($hoja));
+            if ($hoja['imagen']) {
+                $rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+                $zip->addFile($hoja['imagen']['ruta'], "xl/media/image$n.png");
+                $zip->addFromString("xl/worksheets/_rels/sheet$n.xml.rels", $this->xmlUnaRelacion("$rel/drawing", "../drawings/drawing$n.xml"));
+                $zip->addFromString("xl/drawings/_rels/drawing$n.xml.rels", $this->xmlUnaRelacion("$rel/image", "../media/image$n.png"));
+                $zip->addFromString("xl/drawings/drawing$n.xml", $this->xmlDrawing($hoja['imagen']));
+            }
+        }
         $zip->close();
+    }
+
+    public function download(string $filename): void
+    {
+        $tmp = tempnam(sys_get_temp_dir(), 'gapi_xlsx_');
+        $this->guardar($tmp);
 
         header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
         header('Content-Disposition: attachment; filename="' . rawurlencode($filename) . '"');
@@ -115,12 +176,20 @@ class ExportadorXlsx
 
     private function xmlContentTypes(): string
     {
+        $partes = '';
+        foreach ($this->hojas as $i => $hoja) {
+            $n = $i + 1;
+            $partes .= "\n  <Override PartName=\"/xl/worksheets/sheet$n.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>";
+            if ($hoja['imagen']) {
+                $partes .= "\n  <Override PartName=\"/xl/drawings/drawing$n.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.drawing+xml\"/>";
+            }
+        }
         return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
   <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
   <Default Extension="xml"  ContentType="application/xml"/>
-  <Override PartName="/xl/workbook.xml"            ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
-  <Override PartName="/xl/worksheets/sheet1.xml"   ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+  <Default Extension="png"  ContentType="image/png"/>
+  <Override PartName="/xl/workbook.xml"            ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' . $partes . '
   <Override PartName="/xl/styles.xml"              ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
   <Override PartName="/xl/sharedStrings.xml"       ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/>
 </Types>';
@@ -134,24 +203,59 @@ class ExportadorXlsx
 </Relationships>';
     }
 
+    private function xmlUnaRelacion(string $tipo, string $destino): string
+    {
+        return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="' . $tipo . '" Target="' . $destino . '"/>
+</Relationships>';
+    }
+
+    private function xmlDrawing(array $img): string
+    {
+        return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+  <xdr:oneCellAnchor>
+    <xdr:from><xdr:col>' . ($img['c'] - 1) . '</xdr:col><xdr:colOff>' . $img['margenX'] . '</xdr:colOff><xdr:row>' . ($img['r'] - 1) . '</xdr:row><xdr:rowOff>' . $img['margenY'] . '</xdr:rowOff></xdr:from>
+    <xdr:ext cx="' . $img['ancho'] . '" cy="' . $img['alto'] . '"/>
+    <xdr:pic>
+      <xdr:nvPicPr><xdr:cNvPr id="2" name="Logo"/><xdr:cNvPicPr/></xdr:nvPicPr>
+      <xdr:blipFill><a:blip xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:embed="rId1"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill>
+      <xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="' . $img['ancho'] . '" cy="' . $img['alto'] . '"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr>
+    </xdr:pic>
+    <xdr:clientData/>
+  </xdr:oneCellAnchor>
+</xdr:wsDr>';
+    }
+
     private function xmlWorkbook(): string
     {
+        $hojas = '';
+        foreach ($this->hojas as $i => $hoja) {
+            $n = $i + 1;
+            $hojas .= '<sheet name="' . htmlspecialchars($hoja['nombre'], ENT_XML1 | ENT_QUOTES) . "\" sheetId=\"$n\" r:id=\"rId$n\"/>";
+        }
         return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"
           xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
   <sheets>
-    <sheet name="Final" sheetId="1" r:id="rId1"/>
+    ' . $hojas . '
   </sheets>
 </workbook>';
     }
 
     private function xmlWorkbookRels(): string
     {
+        $hojas = '';
+        foreach ($this->hojas as $i => $_) {
+            $n = $i + 1;
+            $hojas .= "\n  <Relationship Id=\"rId$n\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet$n.xml\"/>";
+        }
+        $n = count($this->hojas);
         return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet"     Target="worksheets/sheet1.xml"/>
-  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles"        Target="styles.xml"/>
-  <Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' . $hojas . '
+  <Relationship Id="rId' . ($n + 1) . '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles"        Target="styles.xml"/>
+  <Relationship Id="rId' . ($n + 2) . '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/>
 </Relationships>';
     }
 
@@ -224,18 +328,34 @@ class ExportadorXlsx
           . $xf(2,2,1,'center',true,true,90)        // 15 encabezado azul rotado 90° + wrap
           . $xf(1,3,1,'center',true,true,90);       // 16 sub-encabezado azul claro rotado 90° + wrap
 
+        // Estilos propios registrados con estilo(): cada uno agrega su fuente y su borde
+        $nFuente = 3;
+        $nBorde  = 2;
+        foreach ($this->estilos as $e) {
+            $fonts .= '
+    <font>' . (!empty($e['negrita']) ? '<b/>' : '') . '<sz val="' . ($e['tam'] ?? 11) . '"/><color theme="1"/><name val="' . ($e['fuente'] ?? 'Calibri') . '"/><family val="2"/></font>';
+            $lados = '';
+            foreach (['left', 'right', 'top', 'bottom'] as $lado) {
+                $tipo   = $e['bordes'][$lado] ?? '';
+                $lados .= $tipo ? "<$lado style=\"$tipo\"><color indexed=\"64\"/></$lado>" : "<$lado/>";
+            }
+            $borders .= "\n    <border>$lados<diagonal/></border>";
+            $cellXfs .= $xf($nFuente++, 0, $nBorde++, $e['h'] ?? '', !empty($e['ajustar']), ($e['v'] ?? '') === 'center');
+        }
+        $nXfs = self::ESTILOS_FIJOS + count($this->estilos);
+
         return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-  <fonts count="3">' . $fonts . '
+  <fonts count="' . $nFuente . '">' . $fonts . '
   </fonts>
   <fills count="11">' . $fills . '
   </fills>
-  <borders count="2">' . $borders . '
+  <borders count="' . $nBorde . '">' . $borders . '
   </borders>
   <cellStyleXfs count="1">
     <xf numFmtId="0" fontId="0" fillId="0" borderId="0"/>
   </cellStyleXfs>
-  <cellXfs count="17">' . $cellXfs . '</cellXfs>
+  <cellXfs count="' . $nXfs . '">' . $cellXfs . '</cellXfs>
   <cellStyles count="1">
     <cellStyle name="Normal" xfId="0" builtinId="0"/>
   </cellStyles>
@@ -253,17 +373,17 @@ class ExportadorXlsx
 <sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="' . $count . '" uniqueCount="' . $count . '">' . $items . '</sst>';
     }
 
-    private function xmlSheet(): string
+    private function xmlSheet(array $h): string
     {
         // Dimensiones
-        $dim = 'A1:' . $this->col($this->maxC) . $this->maxR;
+        $dim = 'A1:' . $this->col($h['maxC']) . $h['maxR'];
 
         // Anchos de columna
         $cols = '';
-        if ($this->colW) {
+        if ($h['colW']) {
             $cols = '<cols>';
-            foreach ($this->colW as $c => $w) {
-                $cols .= '<col min="' . $c . '" max="' . $c . '" width="' . $w . '" customWidth="1"/>';
+            foreach ($h['colW'] as $c => $w) {
+                $cols .= '<col min="' . $c . '" max="' . $c . '" width="' . $w . '"' . (isset($h['colOculta'][$c]) ? ' hidden="1"' : '') . ' customWidth="1"/>';
             }
             $cols .= '</cols>';
         }
@@ -271,18 +391,18 @@ class ExportadorXlsx
         // Para cada rango fusionado, agregar celdas vacías en las posiciones que no
         // son la celda superior-izquierda. Excel requiere elementos <c> explícitos
         // para todos los miembros del merge para renderizar el relleno correctamente.
-        foreach ($this->merges as $m) {
+        foreach ($h['merges'] as $m) {
             if (!preg_match('/^([A-Z]+)(\d+):([A-Z]+)(\d+)$/', $m, $mt)) continue;
             $c1 = $this->colNum($mt[1]); $r1 = (int)$mt[2];
             $c2 = $this->colNum($mt[3]); $r2 = (int)$mt[4];
-            $s  = $this->rows[$r1][$c1]['s'] ?? 0;
+            $s  = $h['rows'][$r1][$c1]['s'] ?? 0;
             for ($r = $r1; $r <= $r2; $r++) {
                 for ($c = $c1; $c <= $c2; $c++) {
                     if ($r === $r1 && $c === $c1) continue;
-                    if (!isset($this->rows[$r][$c])) {
-                        $this->rows[$r][$c] = ['v' => '', 's' => $s, 't' => 'e'];
-                        $this->maxR = max($this->maxR, $r);
-                        $this->maxC = max($this->maxC, $c);
+                    if (!isset($h['rows'][$r][$c])) {
+                        $h['rows'][$r][$c] = ['v' => '', 's' => $s, 't' => 'e'];
+                        $h['maxR'] = max($h['maxR'], $r);
+                        $h['maxC'] = max($h['maxC'], $c);
                     }
                 }
             }
@@ -290,12 +410,13 @@ class ExportadorXlsx
 
         // Filas
         $sheetData = '<sheetData>';
-        for ($r = 1; $r <= $this->maxR; $r++) {
-            if (empty($this->rows[$r])) continue;
-            $htAttr = isset($this->rowH[$r]) ? ' ht="' . $this->rowH[$r] . '" customHeight="1"' : '';
+        for ($r = 1; $r <= $h['maxR']; $r++) {
+            if (empty($h['rows'][$r]) && !isset($h['rowH'][$r])) continue;
+            $h['rows'][$r] ??= [];
+            $htAttr = isset($h['rowH'][$r]) ? ' ht="' . $h['rowH'][$r] . '" customHeight="1"' : '';
             $sheetData .= '<row r="' . $r . '"' . $htAttr . '>';
-            ksort($this->rows[$r]);
-            foreach ($this->rows[$r] as $c => $cell) {
+            ksort($h['rows'][$r]);
+            foreach ($h['rows'][$r] as $c => $cell) {
                 $ref = $this->ref($r, $c);
                 if ($cell['t'] === 'e') {
                     $sheetData .= '<c r="' . $ref . '" s="' . $cell['s'] . '"/>';
@@ -311,21 +432,39 @@ class ExportadorXlsx
 
         // Celdas fusionadas
         $mergeCells = '';
-        if ($this->merges) {
-            $mergeCells = '<mergeCells count="' . count($this->merges) . '">';
-            foreach ($this->merges as $m) {
+        if ($h['merges']) {
+            $mergeCells = '<mergeCells count="' . count($h['merges']) . '">';
+            foreach ($h['merges'] as $m) {
                 $mergeCells .= '<mergeCell ref="' . $m . '"/>';
             }
             $mergeCells .= '</mergeCells>';
         }
 
+        // Impresión e imagen (Excel exige este orden de elementos al final de la hoja)
+        $final = '';
+        if ($p = $h['impresion']) {
+            $final .= "<pageMargins left=\"{$p['izq']}\" right=\"{$p['der']}\" top=\"{$p['sup']}\" bottom=\"{$p['inf']}\" header=\"0.3\" footer=\"0.3\"/>"
+                    . "<pageSetup paperSize=\"9\" scale=\"{$p['escala']}\" orientation=\"landscape\"/>";
+        }
+        if ($h['saltos']) {
+            $n = count($h['saltos']);
+            $final .= "<rowBreaks count=\"$n\" manualBreakCount=\"$n\">";
+            foreach ($h['saltos'] as $r) {
+                $final .= "<brk id=\"$r\" max=\"16383\" man=\"1\"/>";
+            }
+            $final .= '</rowBreaks>';
+        }
+        if ($h['imagen']) {
+            $final .= '<drawing r:id="rId1"/>';
+        }
+
         return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
   <dimension ref="' . $dim . '"/>
   <sheetViews><sheetView workbookViewId="0"/></sheetViews>
   ' . $cols . '
   ' . $sheetData . '
-  ' . $mergeCells . '
+  ' . $mergeCells . $final . '
 </worksheet>';
     }
 }

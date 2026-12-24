@@ -18,7 +18,7 @@ Modelos/             Acceso a datos (PDO). Todos extienden ModeloBase.
 Vistas/              Una carpeta por sección + layouts/ compartidos.
 css/gapi.css         Estilos globales y componentes compartidos.
 js/gapi.js           Helpers JS compartidos (se carga en todas las vistas con menú).
-lib/                 Lectura/escritura de XLSX.
+lib/                 Lectura/escritura de XLSX. PlanillaOficial.php arma la hoja con el formato del colegio.
 database/            Esquema y script de actualización (se ejecutan a mano en phpMyAdmin).
 _obsoleto/           Código retirado, pendiente de borrar cuando se confirme que todo anda.
 ```
