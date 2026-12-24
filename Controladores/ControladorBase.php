@@ -7,6 +7,34 @@ abstract class ControladorBase
         if (empty($_SESSION['profesor_id'])) {
             $this->redirigir('/login');
         }
+        $this->actualizarSesion();
+    }
+
+    /**
+     * Una vez por pedido: si la cuenta fue desactivada, cierra la sesión; si cambió el rol
+     * o sus permisos, los aplica sin esperar a que la persona vuelva a ingresar.
+     */
+    private function actualizarSesion(): void
+    {
+        static $hecho = false;
+        if ($hecho) return;
+        $hecho = true;
+
+        $stmt = Database::conexion()->prepare(
+            'SELECT p.activo, p.rol_id, r.nombre AS rol_nombre, r.nivel_jerarquia
+             FROM profesores p JOIN roles r ON r.id = p.rol_id WHERE p.id = ?'
+        );
+        $stmt->execute([(int)$_SESSION['profesor_id']]);
+        $cuenta = $stmt->fetch();
+        if (!$cuenta || !(int)$cuenta['activo']) {
+            $_SESSION = [];
+            session_regenerate_id(true);
+            $this->redirigir('/login');
+        }
+        $_SESSION['rol_id']     = $cuenta['rol_id'];
+        $_SESSION['rol_nombre'] = $cuenta['rol_nombre'];
+        $_SESSION['rol_nivel']  = $cuenta['nivel_jerarquia'];
+        $_SESSION['permisos']   = (new Rol())->clavesPermisoPorRolId((int)$cuenta['rol_id']);
     }
 
     protected function requirePermiso(string $clave): void
@@ -110,6 +138,45 @@ abstract class ControladorBase
         );
         $stmt->execute([$tareaId, $pid]);
         return (bool)$stmt->fetchColumn();
+    }
+
+    /**
+     * Ids de registros de Atención a la Diversidad que puede ver el usuario actual; null = todos (admin).
+     * Un docente ve los de alumnos de sus cursos. Los registros sin alumno vinculado se
+     * reconocen por grado y letra de sección (1-3 = Nivel Medio, 7-9 = Tercer Ciclo).
+     */
+    protected function adiversidadPermitidos(): ?array
+    {
+        if ($this->esAdmin()) return null;
+        $consulta = fn(string $vinculado, string $sinVincular) => "
+            SELECT DISTINCT ar.id
+            FROM adiversidad_registros ar
+            JOIN cursos c         ON c.anio_academico_id = ar.anio_academico_id
+            JOIN materia_curso mc ON mc.curso_id = c.id AND mc.profesor_id = ?
+            LEFT JOIN grados g    ON g.id = c.grado_id
+            WHERE $vinculado ($sinVincular
+                  g.orden = IF(ar.grado <= 3, ar.grado + 9, ar.grado)
+                  AND UPPER(LEFT(c.seccion, 1)) = UPPER(LEFT(ar.seccion, 1)))";
+        $db  = Database::conexion();
+        $pid = $this->profesorIdEfectivo();
+        try {
+            $stmt = $db->prepare($consulta(
+                'EXISTS (SELECT 1 FROM alumnos al WHERE al.id = ar.alumno_id AND al.curso_id = c.id) OR',
+                'ar.alumno_id IS NULL AND'
+            ));
+            $stmt->execute([$pid]);
+        } catch (PDOException $e) {
+            // Columna alumno_id todavía no existe; migración pendiente
+            $stmt = $db->prepare($consulta('', ''));
+            $stmt->execute([$pid]);
+        }
+        return array_map('intval', $stmt->fetchAll(PDO::FETCH_COLUMN));
+    }
+
+    protected function puedeAccederADiversidad(int $registroId): bool
+    {
+        $ids = $this->adiversidadPermitidos();
+        return $ids === null || in_array($registroId, $ids, true);
     }
 
     /** ¿La etapa pertenece a esta asignación? (0 = sin etapa, se acepta) */

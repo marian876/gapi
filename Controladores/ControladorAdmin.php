@@ -3,6 +3,7 @@ class ControladorAdmin extends ControladorBase
 {
     public function verComo(): void
     {
+        $this->requireAuth();
         if (!in_array('gestionar_roles', $_SESSION['permisos'] ?? [])) {
             header('Location: /inicio'); exit;
         }

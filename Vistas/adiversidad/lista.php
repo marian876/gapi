@@ -155,7 +155,7 @@ require __DIR__ . '/../layouts/cabecera.php';
                     Ver
                     <svg width="11" height="11" fill="none" viewBox="0 0 24 24"><path d="M9 18l6-6-6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
                 </span>
-                <?php if ($this->tienePermiso('gestionar_cursos') || $this->tienePermiso('acceder_proceso')): ?>
+                <?php if ($this->esAdmin()): ?>
                 <form method="post" action="/adiversidad/eliminar" style="margin:0"
                       onsubmit="event.stopPropagation(); return confirm('¿Eliminar el registro de <?= htmlspecialchars(addslashes($r['nombre_pdf'])) ?> y todos sus informes?')">
                     <input type="hidden" name="id" value="<?= (int)$r['id'] ?>">

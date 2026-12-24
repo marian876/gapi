@@ -110,7 +110,9 @@ class ControladorAlumnos extends ControladorBase
                 WHERE anio_academico_id = ? AND alumno_id IS NOT NULL
             ");
             $stmtAdivAll->execute([$anioId]);
+            $adivPermitidos = $this->adiversidadPermitidos();
             foreach ($stmtAdivAll->fetchAll() as $r) {
+                if ($adivPermitidos !== null && !in_array((int)$r['id'], $adivPermitidos, true)) continue;
                 $adivPorAlumno[(int)$r['alumno_id']] = (int)$r['id'];
             }
         } catch (PDOException $e) {
@@ -334,6 +336,19 @@ class ControladorAlumnos extends ControladorBase
                 'puntaje_max'     => $maxEt,
             ];
         }
+        // Nota final al día: se calcula de las notas de etapa, igual que en la pestaña Final
+        foreach ($materias as &$mat) {
+            $n1 = $mat['etapas'][1]['nota'] ?? null;
+            $n2 = $mat['etapas'][2]['nota'] ?? null;
+            $nf = ControladorAsignaciones::calcularNotaFinal(
+                $n1 !== null ? (int)$n1 : null,
+                $n2 !== null ? (int)$n2 : null
+            );
+            if ($mat['final'] !== null || $nf !== null) {
+                $mat['final'] = array_merge(['ex_complementario' => null, 'ex_regular' => null], $mat['final'] ?? [], ['nota_final' => $nf]);
+            }
+        }
+        unset($mat);
         // Agregar materias que solo tienen anotaciones (sin notas aún)
         foreach ($anotacionesPorMc as $mcId => $anns) {
             if (!isset($materias[$mcId]) && !empty($anns)) {
@@ -393,6 +408,8 @@ class ControladorAlumnos extends ControladorBase
                 }
             } catch (PDOException $e) {}
         }
+        // Sin acceso al registro: no se muestra el enlace
+        if ($adivId && !$this->puedeAccederADiversidad($adivId)) $adivId = null;
 
         require __DIR__ . '/../Vistas/alumnos/resumen.php';
     }

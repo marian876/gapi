@@ -177,6 +177,7 @@
                     <path d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
                 </svg>
             </button>
+            <?php if ($puedeEliminar): ?>
             <form method="post" action="/adiversidad/eliminar" style="margin:0"
                   onsubmit="return confirm('¿Eliminar el registro de <?= htmlspecialchars(addslashes($registro['nombre_pdf'])) ?> y todos sus informes?')">
                 <input type="hidden" name="id" value="<?= (int)$registro['id'] ?>">
@@ -187,6 +188,7 @@
                     </svg>
                 </button>
             </form>
+            <?php endif; ?>
         </div>
         <?php endif; ?>
     </div>
