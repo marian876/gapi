@@ -697,12 +697,22 @@ class ControladorAsignaciones extends ControladorBase
         $resFinal = $this->indexarPorAlumno((new ResultadoFinal())->listarPorMateriaCurso($id, $anioNum));
 
         require_once __DIR__ . '/../lib/ExportadorXlsx.php';
+        require_once __DIR__ . '/../lib/PlanillaOficial.php';
         $x = new ExportadorXlsx();
+
+        // Hoja 1: planilla con el formato oficial del colegio
+        $x->nombrarHoja('Planilla');
+        PlanillaOficial::escribir($x, $asignacion, $anioNum, $alumnos, $res1, $res2, $resFinal,
+            ['CP' => $maxCP1, 'CI' => $maxCI1, 'CD' => $maxCD1],
+            ['CP' => $maxCP2, 'CI' => $maxCI2, 'CD' => $maxCD2]);
+
+        // Hoja 2: puntajes de proceso
+        $x->nuevaHoja('Proceso');
 
         // Anchos de columna (col => ancho en caracteres)
         foreach ([1=>5,2=>32,3=>9,4=>9,5=>9,6=>10,7=>7,8=>6,9=>6,
                   10=>9,11=>9,12=>9,13=>10,14=>7,15=>6,16=>6,
-                  17=>8,18=>8,19=>10,20=>10,21=>22] as $c => $w) {
+                  17=>8,18=>10,19=>10,20=>22] as $c => $w) {
             $x->colWidth($c, $w);
         }
 
@@ -717,18 +727,17 @@ class ControladorAsignaciones extends ControladorBase
         $x->str(1, 11, 'Año:', 12);
         $x->num(1, 12, $anioNum, 3);
         $x->str(1, 13, 'Profesor/a:', 12);  $x->merge('M1:N1');
-        $x->str(1, 15, $asignacion['profesor_nombre'] ?? '', 13); $x->merge('O1:U1');
+        $x->str(1, 15, $asignacion['profesor_nombre'] ?? '', 13); $x->merge('O1:T1');
 
         // ── Fila 2: Encabezados principales ──────────────────────────────
         $x->str(2,  1, 'Nº', 1);                      $x->merge('A2:A5');
         $x->str(2,  2, 'Apellido(s) y Nombre(s)', 1); $x->merge('B2:B5');
         $x->str(2,  3, '1ra Etapa', 1);               $x->merge('C2:I2');
         $x->str(2, 10, '2da Etapa', 1);               $x->merge('J2:P2');
-        $x->str(2, 17, 'SUMA CALIFIC', 1);            $x->merge('Q2:Q5');
-        $x->str(2, 18, 'Nota Final', 1);              $x->merge('R2:R5');
-        $x->str(2, 19, 'Ex. Compl.', 1);              $x->merge('S2:S5');
-        $x->str(2, 20, 'Ex. Regul.', 1);              $x->merge('T2:T5');
-        $x->str(2, 21, 'Observaciones', 1);           $x->merge('U2:U5');
+        $x->str(2, 17, 'Nota Final', 1);              $x->merge('Q2:Q5');
+        $x->str(2, 18, 'Ex. Compl.', 1);              $x->merge('R2:R5');
+        $x->str(2, 19, 'Ex. Regul.', 1);              $x->merge('S2:S5');
+        $x->str(2, 20, 'Observaciones', 1);           $x->merge('T2:T5');
 
         // ── Fila 3: Sub-encabezados ───────────────────────────────────────
         $x->str(3,  3, "C.Prio\n70%", 2);    $x->merge('C3:C4');
@@ -762,7 +771,7 @@ class ControladorAsignaciones extends ControladorBase
         $x->num(5, 11, $maxCI2 ?: null, 5);
         $x->num(5, 12, $maxCD2 ?: null, 5);
         $x->num(5, 13, ($maxCP2+$maxCI2+$maxCD2) ?: null, 5);
-        for ($c = 14; $c <= 21; $c++) $x->num(5, $c, null, 5);
+        for ($c = 14; $c <= 20; $c++) $x->num(5, $c, null, 5);
 
         // ── Filas de alumnos ──────────────────────────────────────────────
         $estiloNota = fn(?int $n): int => match($n) {
@@ -784,7 +793,6 @@ class ControladorAsignaciones extends ControladorBase
             $n1   = (isset($r1['nota'])  && $r1['nota']  !== null) ? (int)$r1['nota']  : null;
             $n2   = (isset($r2['nota'])  && $r2['nota']  !== null) ? (int)$r2['nota']  : null;
             // Igual que en pantalla: se calcula de las notas de etapa, sin depender de que se haya guardado Final
-            $suma = ($n1 !== null && $n2 !== null) ? $n1 + $n2 : null;
             $nf   = self::calcularNotaFinal($n1, $n2);
 
             $nombre = $alumno['nombre_completo'] ?? '';
@@ -805,11 +813,10 @@ class ControladorAsignaciones extends ControladorBase
             $x->num($fila, 14, $n2, $estiloNota($n2));
             $x->str($fila, 15, $r2['responsabilidad'] ?? '', 3);
             $x->str($fila, 16, $r2['integracion']     ?? '', 3);
-            $x->num($fila, 17, $suma, 11);
-            $x->num($fila, 18, $nf,   $estiloNota($nf));
-            $x->str($fila, 19, $rf['ex_complementario'] ?? '', 3);
-            $x->str($fila, 20, $rf['ex_regular']        ?? '', 3);
-            $x->str($fila, 21, $rf['observaciones']     ?? '', 4);
+            $x->num($fila, 17, $nf,   $estiloNota($nf));
+            $x->str($fila, 18, $rf['ex_complementario'] ?? '', 3);
+            $x->str($fila, 19, $rf['ex_regular']        ?? '', 3);
+            $x->str($fila, 20, $rf['observaciones']     ?? '', 4);
 
             $fila++;
         }
