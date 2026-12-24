@@ -1380,6 +1380,207 @@ class ControladorAsignaciones extends ControladorBase
         return $mensaje;
     }
 
+    // ── Empresario y JuegoOffice ────────────────────────────────────────────
+
+    /** Elegir el curso y las actividades de la aplicación que pasan a ser tareas de la etapa. */
+    public function aplicacion(): void
+    {
+        $this->requireCualquiera('gestionar_cursos', 'acceder_proceso');
+        ['mcId' => $mcId, 'etapaId' => $etapaId, 'anioId' => $anioId, 'tab' => $tab] = $this->paramsImportar('request');
+        $app = (string)($_GET['app'] ?? '');
+        if (!isset(ClienteAplicacion::APLICACIONES[$app]) || !$this->puedeAccederCurso($mcId) || $etapaId <= 0 || !$this->etapaEnCurso($etapaId, $mcId)) {
+            $this->flash('error', 'No tenés acceso a esa asignación.');
+            $this->redirigir('/planilla?anio_id=' . $anioId);
+        }
+        $appNombre   = ClienteAplicacion::APLICACIONES[$app];
+        $asignacion  = $this->obtenerAsignacionOFallar($mcId);
+        $etapaNombre = ($tab === 'etapa1') ? '1ra Etapa' : '2da Etapa';
+        foreach ((new Etapa())->asegurarEtapas($mcId) as $e) {
+            if ((int)$e['id'] === $etapaId) $etapaNombre = $e['nombre'];
+        }
+
+        $cliente     = ClienteAplicacion::desdeConfiguracion($app);
+        $puedeConfig = $this->tienePermiso('gestionar_roles');
+        $cursoApp    = (int)($_GET['curso'] ?? 0);
+        $cursos = []; $datos = null; $errorApp = null;
+        if ($cliente) {
+            try {
+                $cursos = $cliente->cursos();
+                if ($cursoApp > 0) $datos = $cliente->notas($cursoApp);
+            } catch (RuntimeException $e) {
+                $errorApp = $e->getMessage();
+            }
+        }
+
+        $importadas = array_flip(array_filter(array_column((new Tarea())->listarPorEtapa($etapaId, 0), 'tarea_externa_id')));
+        $sinCoincidir = [];
+        if ($datos) {
+            $correos = array_flip(array_map(fn($e) => strtolower(trim((string)($e['email'] ?? ''))), $datos['students']));
+            foreach ((new Alumno())->listarCompletoPorCurso($asignacion['curso_id']) as $a) {
+                $correo = strtolower(trim((string)($a['email'] ?? '')));
+                if ($correo === '' || !isset($correos[$correo])) $sinCoincidir[] = $a['nombre_completo'];
+            }
+        }
+        $flash = $this->getFlash();
+        require __DIR__ . '/../Vistas/asignaciones/aplicacion.php';
+    }
+
+    /** Crea una tarea por actividad elegida y trae los puntajes en el momento. */
+    public function aplicacionImportar(): void
+    {
+        $this->requireCualquiera('gestionar_cursos', 'acceder_proceso');
+        ['mcId' => $mcId, 'etapaId' => $etapaId, 'anioId' => $anioId, 'tab' => $tab] = $this->paramsImportar();
+        $app = (string)($_POST['app'] ?? '');
+        if (!isset(ClienteAplicacion::APLICACIONES[$app]) || !$this->puedeAccederCurso($mcId) || $etapaId <= 0 || !$this->etapaEnCurso($etapaId, $mcId)) {
+            $this->flash('error', 'No tenés acceso a esa asignación.');
+            $this->redirigir('/planilla?anio_id=' . $anioId);
+        }
+        $asignacion = $this->obtenerAsignacionOFallar($mcId);
+        $cursoApp   = (int)($_POST['curso'] ?? 0);
+        $incluir    = array_map('strval', (array)($_POST['incluir'] ?? []));
+        $tipos      = (array)($_POST['tipo'] ?? []);
+        $maximos    = (array)($_POST['maximo'] ?? []);
+        $volver     = '/asignaciones/aplicacion?' . http_build_query(['app' => $app, 'mc_id' => $mcId, 'etapa_id' => $etapaId, 'anio_id' => $anioId, 'tab' => $tab, 'curso' => $cursoApp]);
+        $cliente    = ClienteAplicacion::desdeConfiguracion($app);
+        if (!$cliente || $cursoApp <= 0 || !$incluir) {
+            $this->flash('error', 'Elegí al menos una actividad.');
+            $this->redirigir($volver);
+        }
+        try {
+            $datos = $cliente->notas($cursoApp);
+        } catch (RuntimeException $e) {
+            $this->flash('error', $e->getMessage());
+            $this->redirigir($volver);
+        }
+
+        $nuevas = [];
+        foreach ($datos['indicators'] as $ind) {
+            $idInd = (string)$ind['id'];
+            if (!in_array($idInd, $incluir, true)) continue;
+            $maximo = filter_var($maximos[$idInd] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 999]]);
+            if ($maximo === false) {
+                $this->flash('error', 'Escribí los puntos máximos (de 1 a 999) de cada actividad elegida.');
+                $this->redirigir($volver);
+            }
+            $categoria = (string)($tipos[$idInd] ?? 'CP');
+            $nuevas[] = [
+                'etapa_id'         => $etapaId,
+                'nombre'           => mb_substr((string)$ind['name'], 0, 255),
+                'categoria'        => in_array($categoria, ['CP', 'CI', 'CD', ''], true) ? $categoria : 'CP',
+                'puntaje_maximo'   => $maximo,
+                'origen'           => 'importado',
+                'tarea_externa_id' => ClienteAplicacion::idExterno($app, $cursoApp, $idInd),
+            ];
+        }
+
+        $modeloTarea = new Tarea();
+        $existentes  = array_column($modeloTarea->listarPorEtapa($etapaId, 0), 'tarea_externa_id');
+        $creadas     = [];
+        foreach ($nuevas as $nueva) {
+            if (in_array($nueva['tarea_externa_id'], $existentes, true)) continue;
+            $modeloTarea->crear($nueva, 0);
+            $creadas[] = $nueva['tarea_externa_id'];
+        }
+        if (!$creadas) {
+            $this->flash('error', 'Esas actividades ya estaban importadas en esta etapa.');
+            $this->redirigir($volver);
+        }
+        [$traidos, $aviso, $fallo] = $this->importarAplicaciones($etapaId, (int)$asignacion['curso_id'], $creadas);
+        $this->flash($fallo ? 'error' : 'exito', trim('Tareas creadas: ' . count($creadas) . ". Puntajes importados: {$traidos}. " . $aviso));
+        $this->redirigir($this->urlVer($mcId, $tab, $anioId));
+    }
+
+    /** Vuelve a traer los puntajes de todas las tareas de Empresario y JuegoOffice de la etapa. */
+    public function aplicacionActualizar(): void
+    {
+        $this->requireCualquiera('gestionar_cursos', 'acceder_proceso');
+        ['mcId' => $mcId, 'etapaId' => $etapaId, 'anioId' => $anioId, 'tab' => $tab] = $this->paramsImportar();
+        if (!$this->puedeAccederCurso($mcId) || $etapaId <= 0 || !$this->etapaEnCurso($etapaId, $mcId)) {
+            $this->flash('error', 'No tenés acceso a esa asignación.');
+            $this->redirigir('/planilla?anio_id=' . $anioId);
+        }
+        $asignacion = $this->obtenerAsignacionOFallar($mcId);
+        [$traidos, $aviso, $fallo] = $this->importarAplicaciones($etapaId, (int)$asignacion['curso_id']);
+        $this->flash($fallo ? 'error' : 'exito', trim("Puntajes importados: {$traidos}. " . $aviso));
+        $this->redirigir($this->urlVer($mcId, $tab, $anioId));
+    }
+
+    /**
+     * Copia los puntajes de las tareas de aplicaciones, llevados al máximo de cada tarea.
+     * Quien todavía no hizo la actividad, o no coincide por correo, conserva lo que ya tenía.
+     * @param list<string>|null $soloIds tarea_externa_id a importar (null = todas las de la etapa)
+     * @return array{0:int,1:string,2:bool} puntajes traídos, aviso (vacío si no hay) y si algo no se pudo traer
+     */
+    private function importarAplicaciones(int $etapaId, int $cursoId, ?array $soloIds = null): array
+    {
+        $porCurso = [];
+        foreach ((new Tarea())->listarPorEtapa($etapaId, 0) as $t) {
+            $ref = ClienteAplicacion::leerIdExterno($t['tarea_externa_id'] ?? null);
+            if ($ref && ($soloIds === null || in_array($t['tarea_externa_id'], $soloIds, true))) {
+                $porCurso[$ref['app'] . ':' . $ref['curso']][] = $t + ['ref' => $ref];
+            }
+        }
+        $modeloCal = new Calificacion();
+        $alumnos   = (new Alumno())->listarCompletoPorCurso($cursoId);
+        $traidos   = 0; $cambios = 0; $avisos = []; $faltantes = []; $sinCoincidir = []; $correoRepetido = [];
+        $grid      = $modeloCal->listarGridPorEtapa($etapaId);
+        $pendientes = [];
+        foreach ($porCurso as $tareas) {
+            ['app' => $app, 'curso' => $curso] = $tareas[0]['ref'];
+            $nombreApp = ClienteAplicacion::APLICACIONES[$app];
+            $cliente   = ClienteAplicacion::desdeConfiguracion($app);
+            if (!$cliente) { $avisos[] = "Falta la dirección o la clave de {$nombreApp} en Datos del sistema."; continue; }
+            try {
+                $datos = $cliente->notas($curso);
+            } catch (RuntimeException $e) {
+                $avisos[] = $e->getMessage() . ' Se conservaron los puntajes anteriores.';
+                continue;
+            }
+            $indicadores = array_column($datos['indicators'], null, 'id');
+            foreach ($tareas as $t) {
+                $idInd = $t['ref']['indicador'];
+                if (!isset($indicadores[$idInd])) { $faltantes[] = $t['nombre']; continue; }
+                $max  = (int)$t['puntaje_maximo'];
+                $plan = ClienteEduMeg::prepararPuntajes(
+                    ClienteAplicacion::escalarEstudiantes($datos['students'], $idInd, $indicadores[$idInd]['maximum'] ?? 0, $max),
+                    $alumnos, $idInd, $max
+                );
+                foreach ($plan['sinCoincidir'] as $nombre) $sinCoincidir[] = $nombre . " ({$nombreApp})";
+                foreach ($plan['correoRepetido'] as $nombre) $correoRepetido[] = $nombre . " ({$nombreApp})";
+                foreach ($plan['actualizaciones'] as $alumnoId => $pts) {
+                    if ($pts !== null) $pendientes[] = [(int)$t['id'], $alumnoId, $pts];
+                }
+            }
+        }
+
+        $db = Database::conexion();
+        $db->beginTransaction();
+        try {
+            foreach ($pendientes as [$tareaId, $alumnoId, $pts]) {
+                $traidos++;
+                if (($grid[$alumnoId][$tareaId] ?? null) === $pts) continue;
+                $modeloCal->guardarPuntos($tareaId, $alumnoId, $pts);
+                $cambios++;
+            }
+            // Una tarea nueva cambia el máximo de la etapa aunque todavía no traiga puntajes
+            if ($cambios > 0 || $soloIds) $this->recalcularResultadosEtapa($etapaId, $cursoId);
+            $db->commit();
+        } catch (\Throwable $e) {
+            if ($db->inTransaction()) $db->rollBack();
+            error_log('Aplicaciones: ' . $e->getMessage());
+            return [0, 'No se pudieron guardar los puntajes. Quedaron los anteriores.', true];
+        }
+        $lista = static function (array $items): string {
+            $items = array_values(array_unique($items)); $n = count($items);
+            return implode(', ', array_slice($items, 0, 5)) . ($n > 5 ? ' y ' . ($n - 5) . ' más' : '');
+        };
+        $fallo = $avisos || $faltantes;
+        if ($faltantes) $avisos[] = 'Estas actividades ya no están en la aplicación; se conservaron los puntajes: ' . $lista($faltantes) . '.';
+        if ($sinCoincidir) $avisos[] = 'No se encontró el correo de: ' . $lista($sinCoincidir) . '.';
+        if ($correoRepetido) $avisos[] = 'Hay correos repetidos; no se importó a: ' . $lista($correoRepetido) . '.';
+        return [$traidos, implode(' ', $avisos), $fallo];
+    }
+
     // ── Importación desde Planilla Proceso ──────────────────────────────────
 
     public function importarPlanilla(): void
