@@ -83,6 +83,13 @@ class ControladorUsuarios extends ControladorBase
             $this->redirigir('/usuarios/editar?id=' . $id);
         }
 
+        // El rol nuevo también tiene que ser de menor jerarquía que el propio
+        $rolDestino = $this->modeloRol->buscarPorId((int)$datos['rol_id']);
+        if (!$rolDestino || !$this->puedeGestionarRolNivel($rolDestino['nivel_jerarquia'])) {
+            $this->flash('error', 'No tenés permiso para asignar ese rol.');
+            $this->redirigir('/usuarios/editar?id=' . $id);
+        }
+
         $this->modeloProfesor->actualizar($id, $datos);
         $this->flash('exito', 'Usuario actualizado.');
         $this->redirigir('/usuarios');

@@ -839,29 +839,76 @@ require __DIR__ . '/../layouts/cabecera.php';
 </main>
 </div>
 
-<?php if ($tab === 'final' && !empty($alumnos)): ?>
 <script>
-var _saveTimerF = null;
-var _estadoElF  = document.getElementById('estado-guardado-final');
-function programarGuardadoFinal() {
-    clearTimeout(_saveTimerF);
-    _estadoElF.textContent = '';
-    _saveTimerF = setTimeout(function () {
-        _estadoElF.textContent = 'Guardando…';
-        var form = document.getElementById('form-final');
-        fetch('/asignaciones/guardar-final', {
+/**
+ * Auto-guardado de una planilla: guarda 1,5 s después del último cambio y, si se sale antes
+ * (o el guardado falló), envía al salir las filas pendientes. Devuelve la función que lo programa.
+ */
+function crearAutoGuardado(formId, url, estadoId) {
+    var form = document.getElementById(formId), estado = document.getElementById(estadoId);
+    var timer = null, version = 0, pendientes = {}; // id de alumno → versión de su último cambio
+    if (!form) return function () {};
+
+    function marcar(el) {
+        var tr = el && el.closest ? el.closest('tr[id^="alumno-"]') : null;
+        if (tr) pendientes[tr.id.slice(7)] = ++version;
+    }
+    form.addEventListener('input',  function (e) { marcar(e.target); }, true);
+    form.addEventListener('change', function (e) { marcar(e.target); }, true);
+
+    function guardar() {
+        var hasta = version;
+        estado.textContent = 'Guardando…';
+        fetch(url, {
             method: 'POST',
             headers: { 'X-Requested-With': 'XMLHttpRequest' },
             body: new FormData(form)
         })
         .then(function (r) { return r.json(); })
         .then(function (j) {
-            _estadoElF.textContent = j.ok ? 'Guardado ✓' : 'Error al guardar';
-            if (j.ok) setTimeout(function () { _estadoElF.textContent = ''; }, 2500);
+            estado.textContent = j.ok ? 'Guardado ✓' : 'Error al guardar';
+            if (!j.ok) return;
+            Object.keys(pendientes).forEach(function (id) { if (pendientes[id] <= hasta) delete pendientes[id]; });
+            setTimeout(function () { estado.textContent = ''; }, 2500);
         })
-        .catch(function () { _estadoElF.textContent = 'Error al guardar'; });
-    }, 1500);
+        .catch(function () { estado.textContent = 'Error al guardar'; });
+    }
+
+    // Al salir solo viajan las filas pendientes: el navegador limita el tamaño de estos envíos
+    function enviarPendientes() {
+        if (!Object.keys(pendientes).length) return true;
+        clearTimeout(timer);
+        var datos = new FormData();
+        new FormData(form).forEach(function (valor, nombre) {
+            var m = nombre.match(/\[(\d+)\]/);
+            if (!m || pendientes[m[1]]) datos.append(nombre, valor);
+        });
+        datos.append('auto', '1');
+        if (!navigator.sendBeacon || !navigator.sendBeacon(url, datos)) return false;
+        pendientes = {};
+        return true;
+    }
+    form.addEventListener('submit', function () { clearTimeout(timer); pendientes = {}; });
+    window.addEventListener('beforeunload', function (e) {
+        if (!enviarPendientes()) { e.preventDefault(); e.returnValue = ''; }
+    });
+    window.addEventListener('pagehide', enviarPendientes);
+    document.addEventListener('visibilitychange', function () {
+        if (document.visibilityState === 'hidden') enviarPendientes();
+    });
+
+    return function (el) {
+        marcar(el);
+        clearTimeout(timer);
+        estado.textContent = '';
+        timer = setTimeout(guardar, 1500);
+    };
 }
+</script>
+
+<?php if ($tab === 'final' && !empty($alumnos)): ?>
+<script>
+var programarGuardadoFinal = crearAutoGuardado('form-final', '/asignaciones/guardar-final', 'estado-guardado-final');
 
 // Sticky multicabecera + columna congelada tabla-final
 (function () {
@@ -996,28 +1043,8 @@ var REGISTRO_ETAPA_ACTUAL = <?= json_encode($etapaActualNombre) ?>;
     });
 
     // ── Auto-guardado ─────────────────────────────────────────────────────
-    var _saveTimer = null;
-    var _estadoEl  = document.getElementById('estado-guardado');
-
-    function programarGuardado() {
-        clearTimeout(_saveTimer);
-        _estadoEl.textContent = '';
-        _saveTimer = setTimeout(function () {
-            _estadoEl.textContent = 'Guardando…';
-            var form = document.getElementById('form-grilla');
-            fetch('/asignaciones/guardar-grilla', {
-                method: 'POST',
-                headers: { 'X-Requested-With': 'XMLHttpRequest' },
-                body: new FormData(form)
-            })
-            .then(function (r) { return r.json(); })
-            .then(function (j) {
-                _estadoEl.textContent = j.ok ? 'Guardado ✓' : 'Error al guardar';
-                if (j.ok) setTimeout(function () { _estadoEl.textContent = ''; }, 2500);
-            })
-            .catch(function () { _estadoEl.textContent = 'Error al guardar'; });
-        }, 1500);
-    }
+    var programarGuardado = crearAutoGuardado('form-grilla', '/asignaciones/guardar-grilla', 'estado-guardado');
+    window.programarGuardado = programarGuardado; // lo usa el popup de observaciones, fuera de esta función
 
     // Cambios en puntajes individuales → recalcular CP/CI/CD + auto-guardar
     document.querySelectorAll('.inp-pts').forEach(inp => {
@@ -1473,7 +1500,7 @@ window.abrirObsPopup = function(inp, nombreAlumno) {
 window.cerrarObsPopup = function(guardar) {
     if (guardar && _obsInputActivo) {
         _obsInputActivo.value = document.getElementById('obs-popup-ta').value;
-        programarGuardado();
+        programarGuardado(_obsInputActivo);
     }
     document.getElementById('obs-popup').style.display = 'none';
     _obsInputActivo = null;

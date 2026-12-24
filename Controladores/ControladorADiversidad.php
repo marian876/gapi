@@ -24,6 +24,10 @@ class ControladorADiversidad extends ControladorBase
             LEFT JOIN especialidades e ON e.id = c.especialidad_id
         ";
 
+        // Los docentes solo ven los registros de alumnos de sus cursos
+        $permitidos = $this->adiversidadPermitidos();
+        $soloMios   = $permitidos === null ? '' : ' AND ar.id IN (' . implode(',', $permitidos ?: [0]) . ')';
+
         $secciones = [];
         if ($anioId) {
             try {
@@ -33,14 +37,14 @@ class ControladorADiversidad extends ControladorBase
                            MIN(e.nombre)   AS bachillerato_real,
                            MIN(c.seccion)  AS seccion_real
                     FROM adiversidad_registros ar $joinCurso
-                    WHERE ar.anio_academico_id = ?
+                    WHERE ar.anio_academico_id = ? $soloMios
                     GROUP BY ar.grado, ar.seccion
                     ORDER BY ar.grado, ar.seccion
                 ");
                 $stmtS->execute([$anioId]);
                 $secciones = $stmtS->fetchAll();
             } catch (PDOException $e) {
-                $stmtS = $db->prepare("SELECT DISTINCT grado, seccion FROM adiversidad_registros WHERE anio_academico_id = ? ORDER BY grado, seccion");
+                $stmtS = $db->prepare("SELECT DISTINCT grado, seccion FROM adiversidad_registros ar WHERE anio_academico_id = ? $soloMios ORDER BY grado, seccion");
                 $stmtS->execute([$anioId]);
                 $secciones = $stmtS->fetchAll();
             }
@@ -55,7 +59,7 @@ class ControladorADiversidad extends ControladorBase
                            e.nombre   AS bachillerato_real,
                            c.seccion  AS seccion_real
                     FROM adiversidad_registros ar $joinCurso
-                    WHERE ar.anio_academico_id = ?
+                    WHERE ar.anio_academico_id = ? $soloMios
                 ";
                 $params = [$anioId];
                 if ($gradoFiltro > 0)     { $sql .= " AND ar.grado = ?";   $params[] = $gradoFiltro; }
@@ -65,7 +69,7 @@ class ControladorADiversidad extends ControladorBase
                 $stmt->execute($params);
                 $registros = $stmt->fetchAll();
             } catch (PDOException $e) {
-                $sql = "SELECT id, nombre_pdf, grado, seccion, etapa FROM adiversidad_registros WHERE anio_academico_id = ?";
+                $sql = "SELECT id, nombre_pdf, grado, seccion, etapa FROM adiversidad_registros ar WHERE anio_academico_id = ? $soloMios";
                 $params = [$anioId];
                 if ($gradoFiltro > 0)     { $sql .= " AND grado = ?";   $params[] = $gradoFiltro; }
                 if ($seccionFiltro !== '') { $sql .= " AND seccion = ?"; $params[] = $seccionFiltro; }
@@ -88,6 +92,10 @@ class ControladorADiversidad extends ControladorBase
 
         $id = (int)($_GET['id'] ?? 0);
         if (!$id) { http_response_code(404); exit; }
+        if (!$this->puedeAccederADiversidad($id)) {
+            $this->flash('error', 'No tenés acceso a ese registro.');
+            $this->redirigir('/adiversidad');
+        }
 
         $db = Database::conexion();
 
@@ -109,8 +117,9 @@ class ControladorADiversidad extends ControladorBase
 
         $profesorId  = $this->profesorIdEfectivo();
         $esAdmin     = $this->tienePermiso('gestionar_cursos');
-        // Editar (nombre/curso/recomendaciones) queda abierto a cualquiera con acceso a Proceso;
-        // eliminar el registro entero sigue restringido a admins ($esAdmin).
+        // Editar (nombre/curso/recomendaciones) queda abierto a cualquiera que pueda ver el registro;
+        // eliminar el registro entero está restringido a admins (lo controla eliminar()).
+        $puedeEliminar = $this->esAdmin();
         $puedeEditar = $esAdmin || $this->tienePermiso('acceder_proceso');
         $flash       = $this->getFlash();
 
@@ -130,6 +139,10 @@ class ControladorADiversidad extends ControladorBase
         if (!$registroId || $contenido === '') {
             $this->flash('error', 'Completá el contenido del informe.');
             $this->redirigir('/adiversidad/ver?id=' . $registroId);
+        }
+        if (!$this->puedeAccederADiversidad($registroId)) {
+            $this->flash('error', 'No tenés acceso a ese registro.');
+            $this->redirigir('/adiversidad');
         }
 
         $profesorId = $this->profesorIdEfectivo();
@@ -184,6 +197,10 @@ class ControladorADiversidad extends ControladorBase
             $this->flash('error', 'Completá todos los campos requeridos.');
             $this->redirigir('/adiversidad/ver?id=' . $id);
         }
+        if (!$this->puedeAccederADiversidad($id)) {
+            $this->flash('error', 'No tenés acceso a ese registro.');
+            $this->redirigir('/adiversidad');
+        }
 
         Database::conexion()->prepare("
             UPDATE adiversidad_registros
@@ -203,6 +220,10 @@ class ControladorADiversidad extends ControladorBase
 
         $id = (int)($_POST['id'] ?? 0);
         if (!$id) { $this->redirigir('/adiversidad'); }
+        if (!$this->esAdmin()) {
+            $this->flash('error', 'No tenés permiso para eliminar registros.');
+            $this->redirigir('/adiversidad');
+        }
 
         $db = Database::conexion();
         $db->prepare("DELETE FROM adiversidad_informes WHERE registro_id = ?")->execute([$id]);

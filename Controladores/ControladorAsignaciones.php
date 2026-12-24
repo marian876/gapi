@@ -289,14 +289,9 @@ class ControladorAsignaciones extends ControladorBase
             $res2    = $etapa2 ? $this->indexarPorAlumno($modeloResEtapa->listarPorEtapa($etapa2['id'], 0)) : [];
             $tareas1 = $etapa1 ? $modeloTarea->listarPorEtapa($etapa1['id'], 0) : [];
             $tareas2 = $etapa2 ? $modeloTarea->listarPorEtapa($etapa2['id'], 0) : [];
-            $max1    = array_sum(array_column($tareas1, 'puntaje_maximo'));
-            $max2    = array_sum(array_column($tareas2, 'puntaje_maximo'));
-            $maxCP1  = array_sum(array_column(array_filter($tareas1, fn($t) => $t['categoria'] === 'CP'), 'puntaje_maximo'));
-            $maxCI1  = array_sum(array_column(array_filter($tareas1, fn($t) => $t['categoria'] === 'CI'), 'puntaje_maximo'));
-            $maxCD1  = array_sum(array_column(array_filter($tareas1, fn($t) => $t['categoria'] === 'CD'), 'puntaje_maximo'));
-            $maxCP2  = array_sum(array_column(array_filter($tareas2, fn($t) => $t['categoria'] === 'CP'), 'puntaje_maximo'));
-            $maxCI2  = array_sum(array_column(array_filter($tareas2, fn($t) => $t['categoria'] === 'CI'), 'puntaje_maximo'));
-            $maxCD2  = array_sum(array_column(array_filter($tareas2, fn($t) => $t['categoria'] === 'CD'), 'puntaje_maximo'));
+            // Mismos máximos que la pestaña de etapa: sin tareas auxiliares ni excluidas del total
+            ['CP' => $maxCP1, 'CI' => $maxCI1, 'CD' => $maxCD1, 'total' => $max1] = $this->maxPorCategoria($tareas1);
+            ['CP' => $maxCP2, 'CI' => $maxCI2, 'CD' => $maxCD2, 'total' => $max2] = $this->maxPorCategoria($tareas2);
             $anioNum = (int)($asignacion['anio'] ?? date('Y'));
             $resFinal = $this->indexarPorAlumno((new ResultadoFinal())->listarPorMateriaCurso($asignacion['id'], $anioNum));
         } else {
@@ -329,7 +324,7 @@ class ControladorAsignaciones extends ControladorBase
         $tab     = $_POST['tab'] ?? 'etapa1';
         $puntos  = $_POST['puntos'] ?? [];
 
-        $esXhr = strtolower($_SERVER['HTTP_X_REQUESTED_WITH'] ?? '') === 'xmlhttprequest';
+        $esXhr = $this->esGuardadoAutomatico();
         if (!$this->puedeAccederEtapa($etapaId) || !$this->etapaEnCurso($etapaId, $mcId)) {
             if ($esXhr) $this->jsonRespuesta(false, ['error' => 'sin_acceso']);
             $this->flash('error', 'No tenés acceso a esa asignación.');
@@ -345,10 +340,8 @@ class ControladorAsignaciones extends ControladorBase
 
         $tareas   = $modeloTarea->listarPorEtapa($etapaId, 0);
         $alumnos  = $modeloAlumno->listarPorCursoAdmin($cursoId);
-        $maxTotal = array_sum(array_column(
-            array_filter($tareas, fn($t) => !empty($t['categoria']) && ($t['cuenta_puntaje'] ?? 1)),
-            'puntaje_maximo'
-        ));
+        $grid     = $modeloCal->listarGridPorEtapa($etapaId);
+        $maxTotal = $this->maxPorCategoria($tareas)['total'];
         $cpPost  = $_POST['cp']  ?? [];
         $ciPost  = $_POST['ci']  ?? [];
         $cdPost  = $_POST['cd']  ?? [];
@@ -357,15 +350,31 @@ class ControladorAsignaciones extends ControladorBase
         $obsPost = $_POST['obs'] ?? [];
         $valCond = ['', 'I', 'A', 'B', 'MB', 'E'];
 
+        $db = Database::conexion();
+        $db->beginTransaction();
+        try {
         foreach ($alumnos as $a) {
             $alumnoId = (int) $a['id'];
+            // 'obs' es el último campo de cada fila: si no llegó, la fila no vino (o vino cortada) y no se toca
+            if (!isset($obsPost[$alumnoId])) continue;
             $autoCP = $autoCI = $autoCD = 0;
 
             foreach ($tareas as $t) {
                 $tareaId = (int) $t['id'];
-                $pts     = (int) ($puntos[$alumnoId][$tareaId] ?? 0);
-                $pts     = max(0, $pts);
-                $modeloCal->guardarPuntos($tareaId, $alumnoId, $pts);
+                $actual  = $grid[$alumnoId][$tareaId] ?? null;
+                $enviado = $puntos[$alumnoId][$tareaId] ?? null;
+                if ($enviado === null || ClienteEduMeg::leerIdExterno($t['tarea_externa_id'] ?? null)) {
+                    // Celda que no vino, o nota que solo se cambia en EduMeg: se conserva la guardada
+                    $pts = $actual;
+                } elseif (trim((string) $enviado) === '') {
+                    // Celda en blanco = no presentó: queda sin fila, no se guarda un 0
+                    $pts = null;
+                    if ($actual !== null) $modeloCal->borrarPunto($tareaId, $alumnoId);
+                } else {
+                    $pts = max(0, (int) $enviado);
+                    if ($pts !== $actual) $modeloCal->guardarPuntos($tareaId, $alumnoId, $pts);
+                }
+                $pts = (int) $pts;
 
                 if (!($t['cuenta_puntaje'] ?? 1)) continue;
                 if ($t['categoria'] === 'CP')       $autoCP += $pts;
@@ -400,8 +409,13 @@ class ControladorAsignaciones extends ControladorBase
                 $modeloResEtapa->guardarCondicionantes($alumnoId, $etapaId, $rVal, $iVal);
             }
         }
+        $db->commit();
+        } catch (\Throwable $e) {
+            if ($db->inTransaction()) $db->rollBack();
+            throw $e;
+        }
 
-        if (strtolower($_SERVER['HTTP_X_REQUESTED_WITH'] ?? '') === 'xmlhttprequest') {
+        if ($esXhr) {
             $this->jsonRespuesta(true);
         }
         $this->flash('exito', 'Calificaciones guardadas correctamente.');
@@ -452,6 +466,10 @@ class ControladorAsignaciones extends ControladorBase
         $tab     = $_POST['tab'] ?? 'etapa1';
         $ids     = array_map('intval', $_POST['ids'] ?? []);
 
+        if (!$this->puedeAccederEtapa($etapaId) || !$this->etapaEnCurso($etapaId, $mcId)) {
+            $this->flash('error', 'No tenés acceso a esa asignación.');
+            $this->redirigir('/planilla');
+        }
         if (empty($ids)) {
             $this->flash('error', 'No seleccionaste ninguna tarea.');
             $this->redirigir($this->urlVer($mcId, $tab, $anioId));
@@ -579,7 +597,7 @@ class ControladorAsignaciones extends ControladorBase
         $anioId   = (int) ($_POST['anio_id']   ?? 0);
         $anioNum  = (int) ($_POST['anio_num']  ?? date('Y'));
 
-        $esXhr = strtolower($_SERVER['HTTP_X_REQUESTED_WITH'] ?? '') === 'xmlhttprequest';
+        $esXhr = $this->esGuardadoAutomatico();
         if (!$this->puedeAccederCurso($mcId)
             || !$this->etapaEnCurso($etapa1Id, $mcId)
             || !$this->etapaEnCurso($etapa2Id, $mcId)) {
@@ -611,6 +629,8 @@ class ControladorAsignaciones extends ControladorBase
 
         foreach ($alumnos as $alumno) {
             $alumnoId = (int)$alumno['id'];
+            // Fila que no vino en el envío: no se toca
+            if (!isset($obss[$alumnoId])) continue;
 
             if ($etapa1Id) {
                 $modeloResEtapa->guardarCondicionantes($alumnoId, $etapa1Id, $r1s[$alumnoId] ?? null, $i1s[$alumnoId] ?? null);
@@ -639,7 +659,7 @@ class ControladorAsignaciones extends ControladorBase
             ]);
         }
 
-        if (strtolower($_SERVER['HTTP_X_REQUESTED_WITH'] ?? '') === 'xmlhttprequest') {
+        if ($esXhr) {
             $this->jsonRespuesta(true);
         }
         $this->flash('exito', 'Planilla final guardada.');
@@ -670,12 +690,8 @@ class ControladorAsignaciones extends ControladorBase
         $tareas1 = $etapa1 ? $modeloTarea->listarPorEtapa($etapa1['id'], 0) : [];
         $tareas2 = $etapa2 ? $modeloTarea->listarPorEtapa($etapa2['id'], 0) : [];
 
-        $maxCP1 = array_sum(array_column(array_filter($tareas1, fn($t) => $t['categoria'] === 'CP'), 'puntaje_maximo'));
-        $maxCI1 = array_sum(array_column(array_filter($tareas1, fn($t) => $t['categoria'] === 'CI'), 'puntaje_maximo'));
-        $maxCD1 = array_sum(array_column(array_filter($tareas1, fn($t) => $t['categoria'] === 'CD'), 'puntaje_maximo'));
-        $maxCP2 = array_sum(array_column(array_filter($tareas2, fn($t) => $t['categoria'] === 'CP'), 'puntaje_maximo'));
-        $maxCI2 = array_sum(array_column(array_filter($tareas2, fn($t) => $t['categoria'] === 'CI'), 'puntaje_maximo'));
-        $maxCD2 = array_sum(array_column(array_filter($tareas2, fn($t) => $t['categoria'] === 'CD'), 'puntaje_maximo'));
+        ['CP' => $maxCP1, 'CI' => $maxCI1, 'CD' => $maxCD1] = $this->maxPorCategoria($tareas1);
+        ['CP' => $maxCP2, 'CI' => $maxCI2, 'CD' => $maxCD2] = $this->maxPorCategoria($tareas2);
 
         $anioNum  = (int)($asignacion['anio'] ?? date('Y'));
         $resFinal = $this->indexarPorAlumno((new ResultadoFinal())->listarPorMateriaCurso($id, $anioNum));
@@ -767,8 +783,9 @@ class ControladorAsignaciones extends ControladorBase
 
             $n1   = (isset($r1['nota'])  && $r1['nota']  !== null) ? (int)$r1['nota']  : null;
             $n2   = (isset($r2['nota'])  && $r2['nota']  !== null) ? (int)$r2['nota']  : null;
-            $suma = (isset($rf['suma_calific']) && $rf['suma_calific'] !== null) ? (int)$rf['suma_calific'] : null;
-            $nf   = (isset($rf['nota_final'])   && $rf['nota_final']   !== null) ? (int)$rf['nota_final']   : null;
+            // Igual que en pantalla: se calcula de las notas de etapa, sin depender de que se haya guardado Final
+            $suma = ($n1 !== null && $n2 !== null) ? $n1 + $n2 : null;
+            $nf   = self::calcularNotaFinal($n1, $n2);
 
             $nombre = $alumno['nombre_completo'] ?? '';
 
@@ -1619,10 +1636,15 @@ class ControladorAsignaciones extends ControladorBase
                 $scores[$colNum] = is_numeric($v) ? (int)round((float)$v) : null;
             }
             // Leer valores resumen directos del Excel (CP/CI/CD/Total si existen)
-            $cpDir  = $sumCols['CP']    !== null ? (int)round((float)($celdas[$sumCols['CP']]    ?? 0)) : null;
-            $ciDir  = $sumCols['CI']    !== null ? (int)round((float)($celdas[$sumCols['CI']]    ?? 0)) : null;
-            $cdDir  = $sumCols['CD']    !== null ? (int)round((float)($celdas[$sumCols['CD']]    ?? 0)) : null;
-            $totDir = $sumCols['TOTAL'] !== null ? (int)round((float)($celdas[$sumCols['TOTAL']] ?? 0)) : null;
+            // Celda vacía o no numérica → null: se usa el valor calculado desde las tareas, no un 0.
+            $dir = static function (?int $col) use ($celdas): ?int {
+                $v = $col !== null ? trim((string)($celdas[$col] ?? '')) : '';
+                return is_numeric($v) ? (int)round((float)$v) : null;
+            };
+            $cpDir  = $dir($sumCols['CP']);
+            $ciDir  = $dir($sumCols['CI']);
+            $cdDir  = $dir($sumCols['CD']);
+            $totDir = $dir($sumCols['TOTAL']);
             // Leer Responsabilidad e Integración (letras: I/A/B/MB/E)
             $condValid = ['I','A','B','MB','E'];
             $rDir = null; $iDir = null;
@@ -1780,6 +1802,18 @@ class ControladorAsignaciones extends ControladorBase
         $modeloTarea   = new Tarea();
         $modeloCal     = new Calificacion();
 
+        // Los ids vienen del formulario: solo valen tareas de esta etapa y alumnos de este curso
+        $tareasEtapa  = array_flip(array_map('intval', array_column($modeloTarea->listarPorEtapa($etapaId, 0), 'id')));
+        $alumnosCurso = array_flip(array_map('intval', array_column((new Alumno())->listarPorCursoAdmin((int)$asignacion['curso_id']), 'id')));
+        foreach ($tareasList as &$tc) {
+            if (!isset($tareasEtapa[(int)($tc['gapi_id'] ?? 0)])) $tc['gapi_id'] = null;
+        }
+        unset($tc);
+        foreach ($alumnosList as &$al) {
+            if (!isset($alumnosCurso[(int)($al['gapi_id'] ?? 0)])) $al['gapi_id'] = null;
+        }
+        unset($al);
+
         $db = Database::conexion();
         $db->beginTransaction();
         try {
@@ -1820,6 +1854,7 @@ class ControladorAsignaciones extends ControladorBase
 
         // ── Fase 2: Importar puntajes por alumno ─────────────────────────────
         $importados = $saltados = 0;
+        $alumnosImportados = [];
         foreach ($alumnosList as $idx => $alumno) {
             $gapiId = $alumno['gapi_id'];
             if (!$gapiId) { $saltados++; continue; }
@@ -1833,42 +1868,43 @@ class ControladorAsignaciones extends ControladorBase
             };
 
             if (!$incluir) { $saltados++; continue; }
+            $alumnosImportados[] = $alumno;
 
             $guardados = 0;
             foreach ($tareasList as $tIdx => $tc) {
                 $gapiTareaId = $tareaIdMap[$tIdx] ?? null;
                 if (!$gapiTareaId) continue;
-                $raw = $alumno['scores'][(string)($tc['col'] ?? 0)] ?? null;
-                if ($raw === null || $raw === '') {
+                $pts = $alumno['scores'][(string)($tc['col'] ?? 0)] ?? null;
+                if ($pts === null || $pts === '') {
                     // Celda vacía en la planilla → no presentó: dejar en blanco (sin fila, no un 0).
                     $modeloCal->borrarPunto($gapiTareaId, $gapiId);
                 } else {
-                    $modeloCal->guardarPuntos($gapiTareaId, $gapiId, (int)$raw);
+                    $modeloCal->guardarPuntos($gapiTareaId, $gapiId, (int)$pts);
                 }
                 $guardados++;
             }
             if ($guardados > 0) $importados++; else $saltados++;
         }
 
-        // Recalcular resultados para TODOS los alumnos del curso
-        $this->recalcularResultadosEtapa($etapaId, $asignacion['curso_id']);
+        // Recalcular resultados: solo 'todo' puede cambiar tareas y máximos, y ahí afecta a todo el curso;
+        // en los otros modos, a los alumnos que no se importaron no se los toca
+        $this->recalcularResultadosEtapa(
+            $etapaId,
+            (int)$asignacion['curso_id'],
+            $modo === 'todo' ? null : array_map('intval', array_column($alumnosImportados, 'gapi_id'))
+        );
 
         // Si el Excel tenía columnas resumen (CP/CI/CD/Total), sobreescribir con esos valores directos
         // para los alumnos importados (son más fiables que el cálculo por tipo de tarea)
         if (!empty($raw['hasSumCols'])) {
-            $tareasCreadas = (new Tarea())->listarPorEtapa($etapaId, 0);
-            $maxTotal = array_sum(array_column(
-                array_filter($tareasCreadas, fn($t) => !empty($t['categoria'])),
-                'puntaje_maximo'
-            ));
+            $maxTotal = $this->maxPorCategoria((new Tarea())->listarPorEtapa($etapaId, 0))['total'];
             $modeloResEtapa = new ResultadoEtapa();
-            foreach ($alumnosList as $alumno) {
+            foreach ($alumnosImportados as $alumno) {
                 $gapiId = $alumno['gapi_id'];
-                if (!$gapiId) continue;
-                if ($alumno['cp_direct'] === null) continue;
-                $cp  = (int)($alumno['cp_direct']    ?? 0);
-                $ci  = (int)($alumno['ci_direct']    ?? 0);
-                $cd  = (int)($alumno['cd_direct']    ?? 0);
+                if (($alumno['cp_direct'] ?? null) === null) continue;
+                $cp  = (int)$alumno['cp_direct'];
+                $ci  = (int)($alumno['ci_direct']    ?? $alumno['ci_excel'] ?? 0);
+                $cd  = (int)($alumno['cd_direct']    ?? $alumno['cd_excel'] ?? 0);
                 $tot = (int)($alumno['total_direct'] ?? ($cp + $ci + $cd));
                 $nota = $maxTotal > 0 ? \Escala::calcularNota($tot, $maxTotal) : 1;
                 $modeloResEtapa->guardarGrades($gapiId, $etapaId, $cp, $ci, $cd, $tot, $nota);
@@ -1879,12 +1915,15 @@ class ControladorAsignaciones extends ControladorBase
         if (!empty($raw['hasCondCols'])) {
             $modeloResEtapa2 = new ResultadoEtapa();
             $condValid = ['I', 'A', 'B', 'MB', 'E'];
-            foreach ($alumnosList as $alumno) {
+            $previos   = $this->indexarPorAlumno($modeloResEtapa2->listarPorEtapa($etapaId, 0));
+            foreach ($alumnosImportados as $alumno) {
                 $gapiId = $alumno['gapi_id'];
-                if (!$gapiId) continue;
                 $rVal = in_array($alumno['r_direct'] ?? '', $condValid, true) ? $alumno['r_direct'] : null;
                 $iVal = in_array($alumno['i_direct'] ?? '', $condValid, true) ? $alumno['i_direct'] : null;
                 if ($rVal !== null || $iVal !== null) {
+                    // Si el Excel trae solo uno de los dos, el otro se conserva
+                    $rVal ??= $previos[(int)$gapiId]['responsabilidad'] ?? null;
+                    $iVal ??= $previos[(int)$gapiId]['integracion']     ?? null;
                     $modeloResEtapa2->guardarCondicionantes($gapiId, $etapaId, $rVal, $iVal);
                 }
             }
@@ -1954,7 +1993,7 @@ class ControladorAsignaciones extends ControladorBase
     }
 
     /** Recalcula cp/ci/cd/total/nota en resultado_etapa para todos los alumnos de un curso */
-    private function recalcularResultadosEtapa(int $etapaId, int $cursoId): void
+    private function recalcularResultadosEtapa(int $etapaId, int $cursoId, ?array $soloAlumnos = null): void
     {
         $modeloTarea    = new Tarea();
         $modeloCal      = new Calificacion();
@@ -1968,6 +2007,7 @@ class ControladorAsignaciones extends ControladorBase
 
         foreach ($alumnos as $a) {
             $alumnoId = (int)$a['id'];
+            if ($soloAlumnos !== null && !in_array($alumnoId, $soloAlumnos, true)) continue;
             $cp = $ci = $cd = 0;
             foreach ($tareas as $t) {
                 if (!($t['cuenta_puntaje'] ?? 1)) continue;
@@ -1983,6 +2023,12 @@ class ControladorAsignaciones extends ControladorBase
             // guardarGrades preserva R/I existentes (no los sobreescribe)
             $modeloResEtapa->guardarGrades($alumnoId, $etapaId, $cp, $ci, $cd, $total, $nota);
         }
+    }
+
+    /** Guardado en segundo plano: fetch del autoguardado, o el envío al salir de la página (sendBeacon no admite cabeceras) */
+    private function esGuardadoAutomatico(): bool
+    {
+        return strtolower($_SERVER['HTTP_X_REQUESTED_WITH'] ?? '') === 'xmlhttprequest' || !empty($_POST['auto']);
     }
 
     private function indexarPorAlumno(array $filas): array
