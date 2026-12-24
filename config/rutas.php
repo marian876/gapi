@@ -170,8 +170,7 @@ $rutas = [
         '/alumnos/importar-pdf-registro'     => ['ControladorAlumnos', 'importarPdfRegistro'],
         '/alumnos/editar'                    => ['ControladorAlumnos', 'editarAlumno'],
         '/alumnos/guardar-nombres-registro'  => ['ControladorAlumnos', 'guardarNombresRegistro'],
-        '/alumnos/accesos/habilitar'         => ['ControladorPortalAlumno', 'accesosHabilitar'],
-        '/alumnos/accesos/quitar'            => ['ControladorPortalAlumno', 'accesosQuitar'],
+        '/alumnos/accesos/desvincular'       => ['ControladorPortalAlumno', 'accesosDesvincular'],
         '/alumnos/eliminar'                  => ['ControladorAlumnos', 'eliminarAlumno'],
         // Cursos
         '/cursos/anio/crear'              => ['ControladorCursos', 'anioCrear'],

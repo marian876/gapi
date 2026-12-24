@@ -61,15 +61,9 @@ class ControladorPortalAlumno extends ControladorBase
             $this->aviso('No encontramos tus puntajes con el correo ' . $alumno['correo'] . '. Avisale a tu docente.', 404);
         }
 
-        // Se comprueba en cada visita: al quitar el acceso, deja de ver los puntajes enseguida
-        $accesos = new AccesoAlumno();
-        $accesos->registrar($alumno['correo'], $alumno['edumeg_id'], $alumno['nombre']);
-        $estado = $accesos->estado($alumno['correo'], $alumno['edumeg_id']);
-        if ($estado === 'otra_cuenta') {
+        // Se comprueba en cada visita, no solo al ingresar
+        if (!(new AccesoAlumno())->vincular($alumno['correo'], $alumno['edumeg_id'], $alumno['nombre'])) {
             $this->aviso('Ese correo ya está vinculado a otra cuenta de EduMeg. Avisale a tu docente.', 403);
-        }
-        if ($estado !== 'habilitado') {
-            $this->aviso('Ya registramos tu ingreso. Tu docente tiene que habilitarte para que veas tus puntajes.', 403, false);
         }
 
         $materias = $modelo->materias($fichas);
@@ -96,7 +90,7 @@ class ControladorPortalAlumno extends ControladorBase
         $this->aviso('Cerraste tu sesión en GAPI.', 200);
     }
 
-    // ── Personal del colegio: habilitar o quitar el ingreso ─────────────────
+    // ── Personal del colegio: cuentas que ya ingresaron ─────────────────
 
     public function accesos(): void
     {
@@ -106,24 +100,11 @@ class ControladorPortalAlumno extends ControladorBase
         require __DIR__ . '/../Vistas/alumno/accesos.php';
     }
 
-    public function accesosHabilitar(): void
+    public function accesosDesvincular(): void
     {
         $this->requirePermiso('aprobar_solicitudes');
-        $modelo = new AccesoAlumno();
-        $n = 0;
-        foreach ((array)($_POST['cuentas'] ?? []) as $cuenta) {
-            [$id, $correo] = explode('|', (string)$cuenta, 2) + ['', ''];
-            if ($modelo->habilitar($correo, (int)$id, (int)$_SESSION['profesor_id'])) $n++;
-        }
-        $this->flash($n ? 'exito' : 'error', $n === 1 ? '1 alumno habilitado.' : "$n alumnos habilitados.");
-        $this->redirigir('/alumnos/accesos');
-    }
-
-    public function accesosQuitar(): void
-    {
-        $this->requirePermiso('aprobar_solicitudes');
-        (new AccesoAlumno())->quitar((string)($_POST['correo'] ?? ''));
-        $this->flash('exito', 'Acceso quitado. Si vuelve a ingresar, queda pendiente.');
+        (new AccesoAlumno())->desvincular((string)($_POST['correo'] ?? ''));
+        $this->flash('exito', 'Cuenta desvinculada. El correo queda para la próxima cuenta que ingrese con él.');
         $this->redirigir('/alumnos/accesos');
     }
 

@@ -119,19 +119,13 @@ try {
     comprobar($a('/alumno')['estado'] === 401, 'Sin ingresar no se ven puntajes');
 
     $cuenta(101, 'ana.ejemplo@example.com', 'Ejemplo, Ana');
-    $r = $a('/alumno/ingresar');
-    comprobar($r['estado'] === 403 && str_contains($r['html'], 'tiene que habilitarte') && !str_contains($r['html'], 'Informática'), 'El primer ingreso queda pendiente y no muestra puntajes');
-
+    comprobar($a('/alumno/ingresar')['estado'] === 200, 'Entra directo con su cuenta de EduMeg');
     $d = $navegador();
-    $r = $d('/login', ['_csrf' => $csrf($d('/login')['html']), 'email' => 'docente@example.com', 'contrasena' => 'clave-docente']);
-    $r = $d('/alumnos/accesos');
-    comprobar($r['estado'] === 200 && str_contains($r['html'], 'ana.ejemplo@example.com'), 'El personal ve el ingreso pendiente');
-    $d('/alumnos/accesos/habilitar', ['_csrf' => $csrf($r['html']), 'cuentas' => ['999|ana.ejemplo@example.com']]);
-    comprobar($a('/alumno')['estado'] === 403, 'Habilitar una cuenta distinta de la registrada no tiene efecto');
-    $d('/alumnos/accesos/habilitar', ['_csrf' => $csrf($r['html']), 'cuentas' => ['101|ana.ejemplo@example.com']]);
+    $d('/login', ['_csrf' => $csrf($d('/login')['html']), 'email' => 'docente@example.com', 'contrasena' => 'clave-docente']);
+    comprobar(str_contains($d('/alumnos/accesos')['html'], 'ana.ejemplo@example.com'), 'El personal ve qué alumnos entraron');
 
     $r2 = $a('/alumno'); $r1 = $a('/alumno?etapa=1');
-    comprobar($r2['estado'] === 200 && str_contains($r2['html'], 'Planilla de costos') && !str_contains($r2['html'], 'Guía de Word'), 'Habilitada, ve sus puntajes y arranca en la etapa con datos más reciente');
+    comprobar($r2['estado'] === 200 && str_contains($r2['html'], 'Planilla de costos') && !str_contains($r2['html'], 'Guía de Word'), 'Ve sus puntajes y arranca en la etapa con datos más reciente');
     comprobar(str_contains($r2['html'], '<b>15</b> de 30 puntos') && str_contains($r2['html'], 'Sin puntaje') && str_contains($r2['html'], '2 de 3 trabajos'), 'Suma los trabajos y distingue lo que no tiene puntaje');
     comprobar(str_contains($r1['html'], '<b>18</b> de 19 puntos') && str_contains($r1['html'], 'No suma al total') && str_contains($r1['html'], '+1</b> extra'), 'Lo excluido no suma y los puntos extra sí');
     comprobar(str_contains($r1['html'], '<b>9</b> de 10 puntos'), 'Respeta el total ajustado por el docente');
@@ -180,8 +174,9 @@ try {
     $d('/login', ['_csrf' => $csrf($d('/login')['html']), 'email' => 'docente@example.com', 'contrasena' => 'clave-docente']);
     comprobar($d('/alumno')['estado'] === 401 && $d('/inicio')['estado'] === 200, 'El ingreso docente cierra la del alumno');
 
-    $d('/alumnos/accesos/quitar', ['_csrf' => $csrf($d('/alumnos/accesos')['html']), 'correo' => 'ana.ejemplo@example.com']);
-    comprobar($a('/alumno')['estado'] === 403, 'Al quitar el acceso, deja de ver los puntajes enseguida');
+    $d('/alumnos/accesos/desvincular', ['_csrf' => $csrf($d('/alumnos/accesos')['html']), 'correo' => 'ana.ejemplo@example.com']);
+    $cuenta(202, 'ana.ejemplo@example.com', 'Ejemplo, Ana');
+    comprobar($c('/alumno/ingresar')['estado'] === 200 && $a('/alumno')['estado'] === 403, 'Al desvincular, entra la cuenta nueva y la anterior deja de ver los puntajes');
     comprobar(str_contains($a('/alumno/salir')['html'], 'Cerraste') && $a('/alumno')['estado'] === 401, 'Salir cierra la sesión');
     comprobar(!preg_match('/(Fatal|Warning|Deprecated|Notice).*alumno/i', (string)@file_get_contents("$tmp/salida")), 'Sin errores de PHP');
     echo "Vista de alumnos verificada.\n";
