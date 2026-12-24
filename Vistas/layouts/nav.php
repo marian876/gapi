@@ -87,11 +87,11 @@ try {
         $colegioActivo  = str_starts_with($uri, '/bachilleratos') || str_starts_with($uri, '/colegio');
         // Anual = setup (el listado /asignaciones es setup; /asignaciones/ver es proceso)
         $anualActivo    = str_starts_with($uri, '/cursos') || str_starts_with($uri, '/materias')
-                       || (str_starts_with($uri, '/alumnos') && !str_starts_with($uri, '/alumnos/buscar'))
+                       || (str_starts_with($uri, '/alumnos') && !str_starts_with($uri, '/alumnos/buscar') && !str_starts_with($uri, '/alumnos/accesos'))
                        || ($uri === '/asignaciones' || rtrim($uri,'/') === '/asignaciones');
         // Proceso = trabajo diario (calificaciones, escalas)
         $procesoActivo  = str_starts_with($uri, '/planilla') || str_starts_with($uri, '/asignaciones/') || str_starts_with($uri, '/escalas');
-        $usuariosActivo = str_starts_with($uri, '/usuarios') || str_starts_with($uri, '/solicitudes') || str_starts_with($uri, '/roles');
+        $usuariosActivo = str_starts_with($uri, '/usuarios') || str_starts_with($uri, '/solicitudes') || str_starts_with($uri, '/roles') || str_starts_with($uri, '/alumnos/accesos');
         $sistemaActivo  = str_starts_with($uri, '/sistema');
         ?>
 
@@ -236,6 +236,10 @@ try {
                     <?php if ($pendientesSolicitudes > 0): ?>
                     <span class="nav-badge"><?= $pendientesSolicitudes ?></span>
                     <?php endif; ?>
+                </a>
+                <a href="/alumnos/accesos" class="sidebar-link <?= str_starts_with($uri, '/alumnos/accesos') ? 'activo' : '' ?>">
+                    <svg width="16" height="16" fill="none" viewBox="0 0 24 24"><path d="M15 3h4a2 2 0 012 2v14a2 2 0 01-2 2h-4M10 17l5-5-5-5M15 12H3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                    <span>Ingreso de alumnos</span>
                 </a>
                 <?php endif; ?>
                 <?php if (in_array('gestionar_roles', $permisos)): ?>

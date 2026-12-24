@@ -54,6 +54,7 @@ class ControladorAuth extends ControladorBase
             $this->redirigir('/inicio');
         }
         $flash = $this->getFlash();
+        $ingresoAlumnos = AccesoAlumnoEduMeg::desdeConfiguracion() !== null;
         require __DIR__ . '/../Vistas/auth/login.php';
     }
 
@@ -85,6 +86,7 @@ class ControladorAuth extends ControladorBase
 
         $this->limpiarIntentos();
         session_regenerate_id(true);
+        unset($_SESSION['alumno'], $_SESSION['alumno_state']);
 
         $_SESSION['profesor_id'] = $profesor['id'];
         $_SESSION['nombre']      = $profesor['nombre'];
