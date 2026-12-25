@@ -16,7 +16,7 @@ $conTrabajos = array_filter($materias, fn($m) => !empty($m['etapas'][$etapa]['tr
 <header class="pa-barra">
     <div class="pa-ancho">
         <span class="pa-marca">GAPI</span>
-        <a href="/alumno/salir" class="gapi-btn-secundario">Salir</a>
+        <a href="/logout" class="gapi-btn-secundario">Salir</a>
     </div>
 </header>
 <main class="pa-ancho">

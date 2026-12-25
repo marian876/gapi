@@ -12,9 +12,6 @@ $rutas = [
         '/inicio'            => ['ControladorAuth',     'inicio'],
         // Vista de los alumnos
         '/alumno'            => ['ControladorPortalAlumno', 'puntajes'],
-        '/alumno/ingresar'   => ['ControladorPortalAlumno', 'ingresar'],
-        '/alumno/volver'     => ['ControladorPortalAlumno', 'volver'],
-        '/alumno/salir'      => ['ControladorPortalAlumno', 'salir'],
         '/panel/nota'        => ['ControladorAuth',     'panelNota'],
         '/panel/variacion'       => ['ControladorAuth',               'panelVariacion'],
         '/registros/datos'       => ['ControladorRegistroAnecdotico', 'datos'],

@@ -92,11 +92,21 @@ file_put_contents("$sitio/.env", "APP_ENV=pruebas\nDB_HOST={$con['host']}\nDB_PO
 file_put_contents("$tmp/router.php", '<?php if (is_file($_SERVER["DOCUMENT_ROOT"] . parse_url($_SERVER["REQUEST_URI"], PHP_URL_PATH))) return false; require $_SERVER["DOCUMENT_ROOT"] . "/index.php";');
 $nada = [['file', '/dev/null', 'r'], ['file', "$tmp/salida", 'a'], ['file', "$tmp/salida", 'a']];
 $procesos = [
-    proc_open([PHP_BINARY, '-d', "session.save_path=$tmp/sesiones", '-S', "127.0.0.1:$puerto", '-t', $sitio, "$tmp/router.php"], $nada, $_),
+    proc_open([PHP_BINARY, '-d', "session.save_path=$tmp/sesiones", '-d', "sys_temp_dir=$tmp", '-S', "127.0.0.1:$puerto", '-t', $sitio, "$tmp/router.php"], $nada, $_),
     proc_open([PHP_BINARY, '-S', '127.0.0.1:' . ($puerto + 1), __DIR__ . '/apoyo/edumeg_simulado.php'], $nada, $_, null,
-        getenv() + ['EDUMEG_SIM_DIR' => $tmp, 'EDUMEG_SIM_CLAVE' => $clave, 'EDUMEG_SIM_VUELTA' => "$gapi/alumno/volver"]),
+        getenv() + ['EDUMEG_SIM_DIR' => $tmp, 'EDUMEG_SIM_CLAVE' => $clave]),
 ];
-$cuenta = fn(int $id, string $correo, string $n) => file_put_contents("$tmp/cuenta", json_encode(['id' => $id, 'email' => $correo, 'name' => $n, 'courseId' => null, 'courseName' => null]));
+$cuentas = [
+    'ana.ejemplo@example.com' => ['id' => 101, 'clave' => 'clave-ana', 'nombre' => 'Ejemplo, Ana'],
+    'repetido@example.com'    => ['id' => 303, 'clave' => 'clave-rep', 'nombre' => 'Uno, Carla'],
+    'nadie@example.com'       => ['id' => 404, 'clave' => 'clave-nadie', 'nombre' => 'Nadie'],
+    'docente@example.com'     => ['id' => 505, 'clave' => 'clave-ajena', 'nombre' => 'Impostor'],
+    'temporal@example.com'    => ['estado' => 409, 'error' => 'Elegí tu contraseña en EduMeg.'],
+    'frenado@example.com'     => ['estado' => 429, 'error' => 'Demasiados intentos en EduMeg.'],
+    'caido@example.com'       => ['estado' => 500, 'error' => 'detalle interno'],
+];
+$guardarCuentas = function () use (&$cuentas, $tmp) { file_put_contents("$tmp/cuentas", json_encode($cuentas)); };
+$guardarCuentas();
 /** Navegador mínimo con cookies propias. */
 $navegador = function () use ($gapi): Closure {
     $ch = curl_init(); curl_setopt($ch, CURLOPT_COOKIEFILE, '');
@@ -108,20 +118,41 @@ $navegador = function () use ($gapi): Closure {
     };
 };
 $csrf = fn(string $html) => preg_match('/name="_csrf" value="([a-f0-9]+)"/', $html, $x) ? $x[1] : '';
+/** Usa el formulario de inicio de sesión de siempre. */
+$entrar = function (Closure $n, string $correo, string $pass) use ($csrf): array {
+    $n('/logout');
+    return $n('/login', ['_csrf' => $csrf($n('/login')['html']), 'email' => $correo, 'contrasena' => $pass]);
+};
+$enLogin = fn(array $r, string $texto) => str_ends_with($r['url'], '/login') && str_contains($r['html'], $texto);
+$sinFreno = fn() => array_map('unlink', glob("$tmp/gapi_login_*") ?: []);
 
 try {
     for ($i = 0; $i < 60 && (!@fsockopen('127.0.0.1', $puerto) || !@fsockopen('127.0.0.1', $puerto + 1)); $i++) usleep(50000);
 
     $a = $navegador();
-    comprobar($a('/alumno/ingresar')['estado'] === 503 && !str_contains($a('/login')['html'], '/alumno/ingresar'), 'Sin configurar, el ingreso de alumnos está apagado');
+    comprobar($enLogin($entrar($a, 'ana.ejemplo@example.com', 'clave-ana'), 'Email o contraseña incorrectos') && !is_file("$tmp/pedidos"), 'Sin configurar, no entran alumnos ni se consulta EduMeg');
     $configurar($edumeg, $clave);
-    comprobar(str_contains($a('/login')['html'], '/alumno/ingresar'), 'Configurado, el inicio muestra el enlace para alumnos');
-    comprobar($a('/alumno')['estado'] === 401, 'Sin ingresar no se ven puntajes');
+    comprobar(!preg_match('/edumeg|alumno/i', $a('/login')['html']), 'El inicio de sesión no tiene botones ni enlaces aparte');
+    comprobar($enLogin($navegador()('/alumno'), 'Iniciá sesión'), 'Sin ingresar no se ven puntajes');
+    comprobar(str_ends_with($entrar($a, 'ana.ejemplo@example.com', 'clave-ana')['url'], '/alumno'), 'Entra directo desde el formulario de siempre con su cuenta de EduMeg');
+    comprobar(str_ends_with($a('/login')['url'], '/alumno'), 'Con la sesión abierta, el inicio lleva a sus puntajes');
 
-    $cuenta(101, 'ana.ejemplo@example.com', 'Ejemplo, Ana');
-    comprobar($a('/alumno/ingresar')['estado'] === 200, 'Entra directo con su cuenta de EduMeg');
-    $d = $navegador();
-    $d('/login', ['_csrf' => $csrf($d('/login')['html']), 'email' => 'docente@example.com', 'contrasena' => 'clave-docente']);
+    $d = $navegador(); $n = count(file("$tmp/pedidos"));
+    comprobar(str_ends_with($entrar($d, 'docente@example.com', 'clave-docente')['url'], '/inicio'), 'El docente entra como siempre');
+    comprobar($enLogin($entrar($d, 'docente@example.com', 'clave-ajena'), 'incorrectos') && count(file("$tmp/pedidos")) === $n, 'Una cuenta docente nunca se consulta en EduMeg');
+    foreach (['ana.ejemplo@example.com' => 'Email o contraseña incorrectos', 'temporal@example.com' => 'Elegí tu contraseña en EduMeg', 'frenado@example.com' => 'Demasiados intentos en EduMeg', 'caido@example.com' => 'No se pudo ingresar en este momento'] as $correo => $texto) {
+        comprobar($enLogin($entrar($d, $correo, 'mal'), $texto), "Avisa: $texto");
+    }
+    comprobar(!str_contains($d('/login')['html'], 'detalle interno'), 'No muestra errores internos');
+
+    // El freno por IP del personal no deja afuera a los alumnos, que comparten la conexión del colegio
+    for ($i = 0; $i < 8; $i++) $entrar($d, 'ana.ejemplo@example.com', 'mal');
+    comprobar(str_ends_with($entrar($d, 'docente@example.com', 'clave-docente')['url'], '/inicio'), 'Los errores de los alumnos no bloquean al docente');
+    for ($i = 0; $i < 5; $i++) $entrar($d, 'docente@example.com', 'mal');
+    comprobar($enLogin($entrar($d, 'docente@example.com', 'clave-docente'), 'Demasiados intentos fallidos'), 'El freno del personal sigue igual');
+    comprobar(str_ends_with($entrar($navegador(), 'ana.ejemplo@example.com', 'clave-ana')['url'], '/alumno'), 'Ese freno no afecta a los alumnos');
+    $sinFreno();
+    $entrar($d, 'docente@example.com', 'clave-docente');
     comprobar(str_contains($d('/alumnos/accesos')['html'], 'ana.ejemplo@example.com'), 'El personal ve qué alumnos entraron');
 
     $r2 = $a('/alumno'); $r1 = $a('/alumno?etapa=1');
@@ -141,43 +172,41 @@ try {
     $abiertas = [];
     require_once "$raiz/config/helpers.php";
     preg_match_all("~^\s*'(/[^']*)'\s*=>\s*\['(Controlador\w+)'~m", file_get_contents("$raiz/config/rutas.php"), $rutas, PREG_SET_ORDER);
-    $token = $csrf($a('/login')['html']);
+    $token = '';
+    foreach (glob("$tmp/sesiones/sess_*") as $s) { // el token válido de una sesión de alumno, para que CSRF no tape el control de acceso
+        if (preg_match('/csrf_token\|s:64:"(\w+)".*alumno\|/s', (string)file_get_contents($s), $x)) $tokens[] = $x[1];
+    }
+    foreach ($tokens as $x) if (!str_contains($a('/perfil/editar', ['_csrf' => $x])['html'], 'Verificación de seguridad')) $token = $x;
+    comprobar($token !== '', 'El control de las demás secciones usa un token válido');
     foreach ($rutas as [, $ruta, $clase]) {
-        if (str_starts_with($ruta, '/alumno/') || in_array($ruta, ['/alumno', '/', '/login', '/logout', '/registro'], true)) continue;
+        if (in_array($ruta, ['/alumno', '/', '/login', '/logout', '/registro'], true)) continue;
         foreach ([null, ['_csrf' => $token, 'id' => $ana]] as $post) {
             $r = $a($ruta . ($post ? '' : "?id=$ana"), $post, false);
-            $rechazo = in_array($r['estado'], [403, 404], true) || ($r['estado'] === 302 && preg_match('~/(login|inicio)$~', $r['destino']));
+            $rechazo = in_array($r['estado'], [403, 404], true) || ($r['estado'] === 302 && preg_match('~/(login|inicio|alumno)$~', $r['destino']));
             if (!$rechazo || str_contains($r['html'], 'RESERVADO')) $abiertas[] = ($post ? 'POST ' : 'GET ') . "$ruta ({$r['estado']})";
         }
     }
     comprobar($abiertas === [], 'El alumno no entra a ninguna otra sección (' . count($rutas) . ' rutas)' . ($abiertas ? ': ' . implode(', ', $abiertas) : ''));
     comprobar($a('/alumno')['estado'] === 200, 'Su sesión sigue sirviendo solo para sus puntajes');
 
-    // Pase de un solo uso y ligado a la sesión que lo pidió
-    $b = $navegador();
-    $ida = $b('/alumno/ingresar', null, false)['destino'];
-    $vuelta = $b($ida, null, false)['destino'];
-    comprobar($navegador()($vuelta)['estado'] === 400, 'El enlace de vuelta no sirve en otro navegador');
-    comprobar($b($vuelta)['estado'] === 200 && $b($vuelta)['estado'] === 400, 'El pase sirve una sola vez');
+    $c = $navegador(); $cuentas['ana.ejemplo@example.com']['id'] = 202; $guardarCuentas();
+    comprobar($enLogin($entrar($c, 'ana.ejemplo@example.com', 'clave-ana'), 'otra cuenta de EduMeg'), 'Otra cuenta de EduMeg con el mismo correo no entra');
+    comprobar($enLogin($entrar($c, 'repetido@example.com', 'clave-rep'), 'No encontramos tus puntajes'), 'Un correo compartido por dos alumnos no muestra datos de ninguno');
+    comprobar($enLogin($entrar($c, 'nadie@example.com', 'clave-nadie'), 'No encontramos tus puntajes'), 'Un correo que no está en GAPI no entra');
 
-    $c = $navegador(); $cuenta(202, 'ana.ejemplo@example.com', 'Otra, Persona');
-    comprobar(str_contains($c('/alumno/ingresar')['html'], 'otra cuenta de EduMeg'), 'Otra cuenta de EduMeg con el mismo correo no entra');
-    $cuenta(303, 'repetido@example.com', 'Uno, Carla');
-    comprobar($c('/alumno/ingresar')['estado'] === 404, 'Un correo compartido por dos alumnos no muestra datos de ninguno');
-    $cuenta(404, 'nadie@example.com', 'Nadie');
-    comprobar($c('/alumno/ingresar')['estado'] === 404, 'Un correo que no está en GAPI no entra');
-
-    // Un docente que usa el mismo navegador no le deja permisos al alumno
-    $cuenta(101, 'ana.ejemplo@example.com', 'Ejemplo, Ana');
-    $d('/alumno/ingresar');
-    comprobar(str_contains($d('/alumno')['html'], 'Mis puntajes') && str_ends_with($d('/inicio')['url'], '/login'), 'El ingreso del alumno cierra la sesión docente');
-    $d('/login', ['_csrf' => $csrf($d('/login')['html']), 'email' => 'docente@example.com', 'contrasena' => 'clave-docente']);
-    comprobar($d('/alumno')['estado'] === 401 && $d('/inicio')['estado'] === 200, 'El ingreso docente cierra la del alumno');
+    // Alumno y docente en el mismo navegador, sin cerrar sesión: ninguno hereda la del otro
+    $cuentas['ana.ejemplo@example.com']['id'] = 101; $guardarCuentas();
+    $t = $csrf($d('/perfil/contrasena')['html']);
+    $d('/login', ['_csrf' => $t, 'email' => 'ana.ejemplo@example.com', 'contrasena' => 'clave-ana']);
+    comprobar(str_contains($d('/alumno')['html'], 'Mis puntajes') && !str_contains($d('/inicio')['html'], 'Planilla</span>') && str_ends_with($d('/inicio')['url'], '/alumno'), 'El ingreso del alumno cierra la sesión docente');
+    comprobar(str_ends_with($entrar($d, 'docente@example.com', 'clave-docente')['url'], '/inicio') && !str_contains($d('/alumno')['html'], 'Mis puntajes'), 'El ingreso docente no conserva la del alumno');
 
     $d('/alumnos/accesos/desvincular', ['_csrf' => $csrf($d('/alumnos/accesos')['html']), 'correo' => 'ana.ejemplo@example.com']);
-    $cuenta(202, 'ana.ejemplo@example.com', 'Ejemplo, Ana');
-    comprobar($c('/alumno/ingresar')['estado'] === 200 && $a('/alumno')['estado'] === 403, 'Al desvincular, entra la cuenta nueva y la anterior deja de ver los puntajes');
-    comprobar(str_contains($a('/alumno/salir')['html'], 'Cerraste') && $a('/alumno')['estado'] === 401, 'Salir cierra la sesión');
+    $cuentas['ana.ejemplo@example.com']['id'] = 202; $guardarCuentas();
+    comprobar(str_ends_with($entrar($c, 'ana.ejemplo@example.com', 'clave-ana')['url'], '/alumno') && $enLogin($a('/alumno'), 'otra cuenta'), 'Al desvincular, entra la cuenta nueva y la anterior deja de ver los puntajes');
+    $c('/logout');
+    comprobar($enLogin($c('/alumno'), 'Iniciá sesión'), 'Salir cierra la sesión');
+    comprobar(!preg_match('/clave-(ana|docente)/', (string)@file_get_contents("$tmp/salida")), 'Las contraseñas no quedan en los registros');
     comprobar(!preg_match('/(Fatal|Warning|Deprecated|Notice).*alumno/i', (string)@file_get_contents("$tmp/salida")), 'Sin errores de PHP');
     echo "Vista de alumnos verificada.\n";
     if (getenv('GAPI_TEST_DEJAR')) { echo "$gapi abierto; Enter para cerrar.\n"; fgets(STDIN); }

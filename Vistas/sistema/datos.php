@@ -35,7 +35,7 @@ require __DIR__ . '/../layouts/cabecera.php';
                 <label for="alumnos_edumeg_url">Dirección del sitio EduMeg</label>
                 <input type="url" id="alumnos_edumeg_url" name="alumnos_edumeg_url"
                        value="<?= htmlspecialchars($config['alumnos_edumeg_url'] ?? '') ?>"
-                       placeholder="https://…">
+                       placeholder="https://…/public">
             </div>
             <div class="campo">
                 <label for="alumnos_edumeg_clave">Clave para el ingreso de alumnos</label>

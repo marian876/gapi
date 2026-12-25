@@ -7,63 +7,20 @@
  */
 class ControladorPortalAlumno extends ControladorBase
 {
-    private const DURACION_SEG = 7200;
-
-    public function ingresar(): void
-    {
-        $acceso = AccesoAlumnoEduMeg::desdeConfiguracion();
-        if ($acceso === null) {
-            $this->aviso('El ingreso de alumnos todavía no está habilitado.', 503, false);
-        }
-        $state = bin2hex(random_bytes(32));
-        $_SESSION['alumno_state'] = ['valor' => $state, 'vence' => time() + 600];
-        header('Referrer-Policy: no-referrer');
-        $this->redirigir($acceso->urlIngreso($state));
-    }
-
-    public function volver(): void
-    {
-        header('Referrer-Policy: no-referrer');
-        $esperado = $_SESSION['alumno_state'] ?? null;
-        unset($_SESSION['alumno_state']);
-        $state  = is_string($_GET['state'] ?? null) ? $_GET['state'] : '';
-        $codigo = is_string($_GET['code']  ?? null) ? $_GET['code']  : '';
-        $acceso = AccesoAlumnoEduMeg::desdeConfiguracion();
-
-        if ($acceso === null || !is_array($esperado) || $esperado['vence'] < time()
-            || !hash_equals($esperado['valor'], $state) || !AccesoAlumnoEduMeg::codigoValido($codigo)) {
-            $this->aviso('El acceso venció. Volvé a ingresar.', 400);
-        }
-        try {
-            $identidad = $acceso->canjear($codigo, $state);
-        } catch (DomainException $e) {
-            $this->aviso($e->getMessage(), 400);
-        }
-
-        // Sesión nueva: no hereda nada de un docente que haya usado el mismo navegador
-        $_SESSION = ['csrf_token' => bin2hex(random_bytes(32))];
-        session_regenerate_id(true);
-        $_SESSION['alumno'] = $identidad + ['vence' => time() + self::DURACION_SEG];
-        $this->redirigir('/alumno');
-    }
-
     public function puntajes(): void
     {
         $alumno = $_SESSION['alumno'] ?? null;
         if (!is_array($alumno) || $alumno['vence'] < time()) {
-            unset($_SESSION['alumno']);
-            $this->aviso('Ingresá con tu cuenta de EduMeg para ver tus puntajes.', 401);
+            $this->cerrar('Iniciá sesión para ver tus puntajes.');
         }
-
+        // Se comprueba en cada visita, no solo al ingresar
         $modelo = new PuntajesAlumno();
         $fichas = $modelo->fichasPorCorreo($alumno['correo']);
         if (!$fichas) {
-            $this->aviso('No encontramos tus puntajes con el correo ' . $alumno['correo'] . '. Avisale a tu docente.', 404);
+            $this->cerrar('No encontramos tus puntajes con el correo ' . $alumno['correo'] . '. Avisale a tu docente.');
         }
-
-        // Se comprueba en cada visita, no solo al ingresar
         if (!(new AccesoAlumno())->vincular($alumno['correo'], $alumno['edumeg_id'], $alumno['nombre'])) {
-            $this->aviso('Ese correo ya está vinculado a otra cuenta de EduMeg. Avisale a tu docente.', 403);
+            $this->cerrar('Ese correo ya está vinculado a otra cuenta de EduMeg. Avisale a tu docente.');
         }
 
         $materias = $modelo->materias($fichas);
@@ -83,11 +40,12 @@ class ControladorPortalAlumno extends ControladorBase
         require __DIR__ . '/../Vistas/alumno/puntajes.php';
     }
 
-    public function salir(): void
+    private function cerrar(string $mensaje): never
     {
-        unset($_SESSION['alumno'], $_SESSION['alumno_state']);
-        session_regenerate_id(true);
-        $this->aviso('Cerraste tu sesión en GAPI.', 200);
+        unset($_SESSION['alumno']);
+        $this->flash('error', $mensaje);
+        $this->redirigir('/login');
+        exit;
     }
 
     // ── Personal del colegio: cuentas que ya ingresaron ─────────────────
@@ -106,13 +64,5 @@ class ControladorPortalAlumno extends ControladorBase
         (new AccesoAlumno())->desvincular((string)($_POST['correo'] ?? ''));
         $this->flash('exito', 'Cuenta desvinculada. El correo queda para la próxima cuenta que ingrese con él.');
         $this->redirigir('/alumnos/accesos');
-    }
-
-    private function aviso(string $mensaje, int $estado, bool $puedeIngresar = true): never
-    {
-        http_response_code($estado);
-        header('Cache-Control: no-store');
-        require __DIR__ . '/../Vistas/alumno/aviso.php';
-        exit;
     }
 }

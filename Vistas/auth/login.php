@@ -33,11 +33,6 @@
         <p style="text-align:center;margin-top:1.25rem;font-size:.875rem">
             ¿No tenés cuenta? <a href="/registro">Solicitar acceso</a>
         </p>
-        <?php if (!empty($ingresoAlumnos)): ?>
-        <p style="text-align:center;margin-top:.5rem;font-size:.875rem">
-            ¿Sos alumno? <a href="/alumno/ingresar">Ver mis puntajes</a>
-        </p>
-        <?php endif; ?>
     </div>
 </main>
 </body>
