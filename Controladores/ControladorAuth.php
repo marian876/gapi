@@ -19,6 +19,7 @@ class ControladorAuth extends ControladorBase
     private const HASH_SENUELO = '$2y$12$ghxukx8wJH1l23Kkmwrr2.lyuX1UtF9zCw9AzzTdtARmvjbKIMSEe';
     private const MAX_INTENTOS = 5;    // intentos fallidos permitidos por IP…
     private const VENTANA_SEG  = 900;  // …dentro de 15 minutos
+    private const SESION_ALUMNO_SEG = 7200;
 
     /** Archivo temporal con el contador de intentos fallidos de esta IP. */
     private function archivoIntentos(): string
@@ -53,6 +54,9 @@ class ControladorAuth extends ControladorBase
         if (!empty($_SESSION['profesor_id'])) {
             $this->redirigir('/inicio');
         }
+        if (!empty($_SESSION['alumno'])) {
+            $this->redirigir('/alumno');
+        }
         $flash = $this->getFlash();
         require __DIR__ . '/../Vistas/auth/login.php';
     }
@@ -67,13 +71,19 @@ class ControladorAuth extends ControladorBase
             $this->redirigir('/login');
         }
 
+        // Primero las cuentas de GAPI; si el correo no es del personal, se comprueba en EduMeg.
+        // Va antes del freno por IP: el colegio comparte una sola y EduMeg tiene su propio freno.
+        $profesor = $this->modeloProfesor->buscarPorEmail($email);
+        $edumeg   = $profesor === null ? AccesoAlumnoEduMeg::desdeConfiguracion() : null;
+        if ($edumeg !== null) {
+            $this->ingresarAlumno($edumeg, $email, $contrasena);
+        }
+
         // Freno a fuerza bruta: tras MAX_INTENTOS fallos seguidos desde la misma IP, esperar.
         if ($this->intentosFallidos() >= self::MAX_INTENTOS) {
             $this->flash('error', 'Demasiados intentos fallidos. Esperá 15 minutos y volvé a intentar.');
             $this->redirigir('/login');
         }
-
-        $profesor = $this->modeloProfesor->buscarPorEmail($email);
 
         // Verificar SIEMPRE (con el hash señuelo si el email no existe) para no filtrar por tiempo.
         $coincide = password_verify($contrasena, $profesor['password_hash'] ?? self::HASH_SENUELO);
@@ -85,6 +95,7 @@ class ControladorAuth extends ControladorBase
 
         $this->limpiarIntentos();
         session_regenerate_id(true);
+        unset($_SESSION['alumno']);
 
         $_SESSION['profesor_id'] = $profesor['id'];
         $_SESSION['nombre']      = $profesor['nombre'];
@@ -95,6 +106,23 @@ class ControladorAuth extends ControladorBase
         $_SESSION['permisos']    = $this->modeloRol->clavesPermisoPorRolId($profesor['rol_id']);
 
         $this->redirigir('/inicio');
+    }
+
+    private function ingresarAlumno(AccesoAlumnoEduMeg $edumeg, string $email, #[\SensitiveParameter] string $contrasena): never
+    {
+        try {
+            $alumno = $edumeg->comprobar($email, $contrasena, (string)($_SERVER['REMOTE_ADDR'] ?? ''));
+        } catch (DomainException $e) {
+            $this->flash('error', $e->getMessage());
+            $this->redirigir('/login');
+            exit;
+        }
+        // Sesión nueva, sin permisos ni datos de quien haya usado antes el navegador
+        $_SESSION = ['csrf_token' => bin2hex(random_bytes(32))];
+        session_regenerate_id(true);
+        $_SESSION['alumno'] = $alumno + ['vence' => time() + self::SESION_ALUMNO_SEG];
+        $this->redirigir('/alumno');
+        exit;
     }
 
     public function inicio(): void

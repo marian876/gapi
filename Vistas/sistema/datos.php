@@ -30,6 +30,20 @@ require __DIR__ . '/../layouts/cabecera.php';
                           placeholder="Breve descripción del sistema que aparece en pantallas de bienvenida o reportes."><?= htmlspecialchars($config['sistema_descripcion'] ?? '') ?></textarea>
             </div>
 
+            <p class="img-label">Ingreso de alumnos</p>
+            <div class="campo">
+                <label for="alumnos_edumeg_url">Dirección del sitio EduMeg</label>
+                <input type="url" id="alumnos_edumeg_url" name="alumnos_edumeg_url"
+                       value="<?= htmlspecialchars($config['alumnos_edumeg_url'] ?? '') ?>"
+                       placeholder="https://…/public">
+            </div>
+            <div class="campo">
+                <label for="alumnos_edumeg_clave">Clave para el ingreso de alumnos</label>
+                <input type="password" id="alumnos_edumeg_clave" name="alumnos_edumeg_clave" autocomplete="off"
+                       placeholder="<?= !empty($config['alumnos_edumeg_clave']) ? 'Guardada — escribí otra para reemplazarla' : 'Pegá la clave' ?>">
+                <small style="color:var(--texto-3);font-size:.78rem">Con esto, los alumnos entran con su cuenta de EduMeg y ven solo sus puntajes, sin las notas. Si borrás la dirección, el ingreso de alumnos se apaga.</small>
+            </div>
+
             <p class="img-label">Conexión con EduMeg</p>
             <div class="campo">
                 <label for="edumeg_url">Dirección de EduMeg</label>

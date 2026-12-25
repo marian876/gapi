@@ -10,6 +10,8 @@ $rutas = [
         '/login'             => ['ControladorAuth',     'mostrarLogin'],
         '/logout'            => ['ControladorAuth',     'logout'],
         '/inicio'            => ['ControladorAuth',     'inicio'],
+        // Vista de los alumnos
+        '/alumno'            => ['ControladorPortalAlumno', 'puntajes'],
         '/panel/nota'        => ['ControladorAuth',     'panelNota'],
         '/panel/variacion'       => ['ControladorAuth',               'panelVariacion'],
         '/registros/datos'       => ['ControladorRegistroAnecdotico', 'datos'],
@@ -72,6 +74,7 @@ $rutas = [
         '/alumnos'             => ['ControladorAlumnos', 'lista'],
         '/alumnos/ver'         => ['ControladorAlumnos', 'ver'],
         '/alumnos/exportar'    => ['ControladorAlumnos', 'exportarCurso'],
+        '/alumnos/accesos'     => ['ControladorPortalAlumno', 'accesos'],
         // Cursos
         '/cursos'                  => ['ControladorCursos', 'lista'],
         '/cursos/ver'              => ['ControladorCursos', 'ver'],
@@ -164,6 +167,7 @@ $rutas = [
         '/alumnos/importar-pdf-registro'     => ['ControladorAlumnos', 'importarPdfRegistro'],
         '/alumnos/editar'                    => ['ControladorAlumnos', 'editarAlumno'],
         '/alumnos/guardar-nombres-registro'  => ['ControladorAlumnos', 'guardarNombresRegistro'],
+        '/alumnos/accesos/desvincular'       => ['ControladorPortalAlumno', 'accesosDesvincular'],
         '/alumnos/eliminar'                  => ['ControladorAlumnos', 'eliminarAlumno'],
         // Cursos
         '/cursos/anio/crear'              => ['ControladorCursos', 'anioCrear'],

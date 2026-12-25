@@ -29,6 +29,17 @@ class ControladorSistema extends ControladorBase
             'sistema_descripcion' => trim($_POST['descripcion'] ?? ''),
         ];
 
+        // Ingreso de alumnos: sin dirección queda apagado
+        $alumnosUrl   = rtrim(trim($_POST['alumnos_edumeg_url'] ?? ''), '/');
+        $alumnosClave = trim($_POST['alumnos_edumeg_clave'] ?? '');
+        if (($alumnosUrl !== '' && !AccesoAlumnoEduMeg::direccionValida($alumnosUrl))
+            || ($alumnosClave !== '' && !AccesoAlumnoEduMeg::codigoValido($alumnosClave))) {
+            $this->flash('error', 'Revisá la dirección (https://…) y la clave del ingreso de alumnos.');
+            $this->redirigir('/sistema/datos');
+        }
+        $datos['alumnos_edumeg_url'] = $alumnosUrl;
+        if ($alumnosClave !== '' || $alumnosUrl === '') $datos['alumnos_edumeg_clave'] = $alumnosClave;
+
         // Conexión con EduMeg: la clave solo se reemplaza si se escribe una nueva
         $edumegUrl = trim($_POST['edumeg_url'] ?? '');
         if ($edumegUrl !== '' && !preg_match('~^https?://~i', $edumegUrl)) {
